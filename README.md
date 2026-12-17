@@ -15,6 +15,7 @@ ESP32 ──HTTPS──► Apps Script (Web App) ◄──HTTPS── PWA (GitHu
 | Carpeta | Contenido |
 |---|---|
 | [docs/conexionado.md](docs/conexionado.md) | Cómo conectar el ESP32 a la central (leer primero) |
+| [hardware/](hardware/) | Esquema eléctrico: [PDF](hardware/esquema_alarma_esp32.pdf) y proyecto KiCad 10 |
 | [firmware/alarma_esp32/](firmware/alarma_esp32/) | Programa del ESP32 (Arduino) |
 | [apps-script/Code.gs](apps-script/Code.gs) | API sobre Google Sheets |
 | [pwa/](pwa/) | App web |

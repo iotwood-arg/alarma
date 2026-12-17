@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "alarma")(type "KiCad")(uri "${KIPRJMOD}/alarma.kicad_sym")(options "")(descr "Módulos del supervisor de alarma"))
+)

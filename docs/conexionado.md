@@ -2,6 +2,8 @@
 
 > ⚠️ Trabaja con la central **sin 220 V y con la batería desconectada**. Los bornes AC llevan la salida del transformador. Nunca conectes el ESP32 a esos bornes.
 
+**Esquema completo:** [hardware/esquema_alarma_esp32.pdf](../hardware/esquema_alarma_esp32.pdf). El proyecto KiCad para editarlo está en [hardware/kicad/](../hardware/kicad/).
+
 ## 1. Resumen de pines
 
 | ESP32 | Función | Se conecta a | Interfaz |
@@ -10,7 +12,7 @@
 | GPIO 33 | Zona 2 | LED de zona 2 | ver §3 |
 | GPIO 25 | Zona 3 | LED de zona 3 | ver §3 |
 | GPIO 26 | Zona 4 | LED de zona 4 | ver §3 |
-| GPIO 27 | Armado | Borne **LED** (+) / **COM** (–) | PC817 (§4) |
+| GPIO 27 | Armado | Borne **LED** (+) / **COM** (–) | divisor 33k/10k (§4) |
 | GPIO 14 | Sirena | Borne **+SIR** / **SIR–** | PC817 (§5) |
 | GPIO 34 | Batería (opcional) | +12 V | divisor 100k/27k |
 | GPIO 18 | Relé de sirena (contacto NA) | módulo de relé IN1 | §6 |
@@ -45,46 +47,38 @@ Como los sensores inalámbricos llegan por RF a la central, estos LEDs son la ú
 ### 3.1 Medir primero
 Con la central encendida y el multímetro con la punta negra en el borne **–** de 12 V:
 1. Mide la tensión en las **dos patas** del LED de zona 1, con la zona cerrada y con la zona abierta (abre la puerta o pasa frente al PIR).
-2. Anota cuál de las dos patas **cambia de tensión** (por ejemplo, el cátodo pasa de ~5 V con el LED apagado a ~0,2 V encendido). Ese es el punto donde se toma la señal.
-3. Si con el LED encendido el multímetro marca valores que "bailan", o un osciloscopio muestra pulsos rápidos, el LED está **multiplexado**. El firmware ya lo tolera: muestrea cada 1 ms y cuenta una subventana de 100 ms como "encendida" si ve al menos un pulso.
+2. Mide también en las dos puntas de la **resistencia** que está en serie con el LED.
+3. Elige el punto que **cambia más**: el que pasa de **~0 V a 3,5 V o más** entre LED apagado y encendido. Normalmente es la pata del LED o de la resistencia que va hacia el chip de la central, no la que va a +5 V ni a masa.
+4. Anota cómo cambia:
+   - Si ese punto queda en **~0 V con el LED ENCENDIDO**, pon `ZONAS_ACTIVO LOW`. Es el caso más común: la central prende el LED llevándolo a masa.
+   - Si queda **alto con el LED ENCENDIDO**, pon `ZONAS_ACTIVO HIGH`.
+5. Si con el LED encendido el multímetro marca valores que "bailan", o un osciloscopio muestra pulsos rápidos, el LED está **multiplexado**. El firmware ya lo tolera: muestrea cada 1 ms y cuenta una subventana de 100 ms como "encendida" si ve al menos un pulso.
 
-### 3.2 Opción A: tomar la señal con un divisor (simple, sin aislamiento)
-Sirve porque el ESP32 ya comparte la masa con la central (se alimenta de ella).
-
-Si el punto medido va de 0 V a 5 V:
+### 3.2 Conexión: resistencia de 47k + diodo BAT85
+El ESP32 comparte la masa con la central (se alimenta de ella), así que la señal se toma directamente, sin optoacoplador:
 ```
-Punto del LED ──[10k]──┬──► GPIO zona
+Punto del LED ──[47k]──┬──► GPIO zona (32, 33, 25, 26)
                        │
-                     [20k]
+                     BAT85 (ánodo en la señal, cátodo a +3,3 V)
                        │
-                      GND
+                     +3,3 V
 ```
-- Con la toma en el **cátodo**, LED encendido = 0 V. En `config.h` pon `ZONAS_ACTIVO LOW` y `ENTRADAS_PULLUP 0`.
-- Con la toma en el **ánodo**, LED encendido = tensión alta. Pon `ZONAS_ACTIVO HIGH` y `ENTRADAS_PULLUP 0`.
-- Si el punto llega a 12 V, cambia el divisor a 10k/3k3.
-
-### 3.3 Opción B: optoacoplador PC817 (aislado)
-Se conecta en paralelo con el **conjunto LED + resistencia** del panel, no solo con el LED, para tener más tensión disponible:
-```
-Ánodo lado alimentación ──[R]──►|── PC817 (1-2) ──── punto que conmuta
-                                 PC817 (4) colector ──► GPIO zona (pull-up 10k a 3,3 V)
-                                 PC817 (3) emisor   ──► GND del ESP32
-```
-- Calcula R para unos 2–3 mA (con 5 V: unos 1,2k).
-- Ajustes en `config.h`: `ZONAS_ACTIVO LOW` y `ENTRADAS_PULLUP 1`.
-
-> Con cualquiera de las dos opciones, comprueba que el LED del panel siga encendiendo con el mismo brillo.
+- La resistencia de 47k toma muy poca corriente: el LED del panel no cambia de brillo.
+- El BAT85 recorta la tensión a ~3,5 V, así que el circuito sirve aunque el punto tenga 5 V o 12 V.
+- **Sin pull-up interno:** `ENTRADAS_PULLUP 0`. Con el pull-up, la lectura quedaría a medio camino y sería ambigua.
+- Suelda un cable fino al punto elegido, con un poco de termocontraíble. No hace falta cortar pistas.
 
 ## 4. Estado de armado: borne LED
 
-La central usa el borne **LED** para un LED externo que se enciende con el sistema armado (manual, sección 5).
+La central usa el borne **LED** para un LED externo que se enciende con el sistema armado (manual, sección 5). Entrega ~12 V respecto a COM/– cuando está armada:
 ```
-Borne LED (+) ──[1k5]──► PC817 pata 1 (ánodo)
-Borne COM (–) ─────────► PC817 pata 2 (cátodo)
-                         PC817 pata 4 ──► GPIO 27 (pull-up 10k a 3,3 V)
-                         PC817 pata 3 ──► GND ESP32
+Borne LED ──[33k]──┬──► GPIO 27
+                   ├── BAT85 a +3,3 V (protección)
+                 [10k]
+                   │
+                  GND
 ```
-Ajuste en `config.h`: `ARMADO_ACTIVO LOW`. Si ya tienes un LED externo conectado, este circuito va en paralelo con él.
+12 V se convierten en 2,8 V. Ajuste en `config.h`: `ARMADO_ACTIVO HIGH`. Si ya tienes un LED externo conectado, este divisor va en paralelo con él.
 
 ## 5. Detección de sirena: borne +SIR-
 
@@ -176,8 +170,10 @@ Si el módulo tiene puente JD-VCC, puedes alimentar las bobinas aparte con 5 V.
 
 - ESP32-WROOM-32 DevKit
 - Módulo de relé de 2 canales 5 V (o 1 común + 1 biestable)
-- 6 × PC817 (o divisores para las zonas, según §3)
-- Resistencias: 6 × 10k (pull-ups), 1k5, 2k2, divisores según §3, y 100k + 27k para la batería
-- 1N4148
+- 1 × PC817 (detección de sirena)
+- 5 × BAT85 (zonas y armado)
+- 1 × 1N4148
+- Resistencias: 4 × 47k, 33k, 2 × 10k, 2k2 y, para la batería (opcional), 100k + 27k
+- Capacitor de 100 nF (solo para la batería)
 - Step-down MP1584 o LM2596
 - Placa perforada, borneras y cable

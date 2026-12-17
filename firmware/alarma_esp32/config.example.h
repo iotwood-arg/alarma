@@ -36,14 +36,17 @@
 #define PIN_SIRENA  14
 
 // Nivel lógico que lee el GPIO cuando la señal está ACTIVA.
-// Con optoacoplador PC817 (colector al GPIO con pull-up, emisor a GND) => LOW.
-// Con divisor resistivo tomado del lado "+" de la señal => HIGH.
+// Valores para el circuito de hardware/kicad/alarma_esp32.kicad_sch:
+//  - Zonas: 47k + BAT85 desde el LED del panel. LOW si el punto tomado queda en
+//    ~0 V con el LED ENCENDIDO; HIGH si queda alto con el LED encendido (medir).
+//  - Armado: divisor 33k/10k desde el borne LED (12 V = armada) => HIGH.
+//  - Sirena: PC817 (colector al GPIO con pull-up externo 10k) => LOW.
 #define ZONAS_ACTIVO   LOW
-#define ARMADO_ACTIVO  LOW
+#define ARMADO_ACTIVO  HIGH
 #define SIRENA_ACTIVO  LOW
-// 1 = activar pull-up interno (necesario con optoacopladores; igual se
-// recomienda una resistencia externa de 10k a 3,3 V). 0 = sin pull-up (divisores).
-#define ENTRADAS_PULLUP 1
+// 0 = sin pull-up interno. Con las zonas tomadas por resistencia el pull-up
+// interno falsearía la lectura; la sirena ya tiene su pull-up externo de 10k.
+#define ENTRADAS_PULLUP 0
 
 // ---------- Salidas (relés) ----------
 #define PIN_RELE_SIRENA 18   // Relé de sirena (contacto NA: +SIR -> COM, NA -> sirena +)

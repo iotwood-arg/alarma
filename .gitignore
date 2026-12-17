@@ -10,6 +10,12 @@ build/
 *.bin
 *.elf
 
+# KiCad (archivos locales y de respaldo)
+*.kicad_prl
+*.lck
+*-backups/
+fp-info-cache
+
 # Sistema
 .DS_Store
 Thumbs.db
