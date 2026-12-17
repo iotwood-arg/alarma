@@ -3,6 +3,8 @@ firmware/alarma_esp32/config.h
 
 # Manual de la central (material de terceros, no se publica)
 *.pdf
+# ...salvo el PDF del esquema propio
+!hardware/*.pdf
 
 # Compilación
 .pio/
