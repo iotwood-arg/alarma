@@ -66,7 +66,8 @@
     </section>
 
     <p class="pie">
-      <button id="btnNotif" class="enlace">Activar avisos en este dispositivo</button>
+      <button id="btnAvisosPie" class="enlace">🔔 Configurar avisos (Telegram / email)</button><br>
+      <button id="btnNotif" class="enlace">Activar notificaciones en este dispositivo</button>
     </p>
   </main>
 
@@ -81,8 +82,51 @@
       </label>
       <p class="sub">Se guardan solo en este dispositivo.</p>
       <div class="acciones">
+        <button type="button" id="btnAbrirAvisos" class="izq">🔔 Avisos…</button>
         <button value="cancelar" formnovalidate>Cancelar</button>
         <button value="guardar" class="primario">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgAvisos">
+    <form method="dialog" id="formAvisos">
+      <h3>Avisos</h3>
+      <p class="sub">Se envían cuando se dispara la alarma, cuando no puede armar y cuando el ESP32 pierde la conexión.</p>
+
+      <fieldset>
+        <legend>Telegram</legend>
+        <ol class="pasos">
+          <li>En Telegram, abre <b>@BotFather</b>, envía <code>/newbot</code> y copia el token.</li>
+          <li>Abre tu bot nuevo y envíale cualquier mensaje.</li>
+          <li>Pega el token y toca <b>Detectar chat</b>.</li>
+        </ol>
+        <label>Token del bot
+          <input type="password" id="avTgToken" autocomplete="off" placeholder="123456789:ABC...">
+        </label>
+        <p class="sub" id="avTgGuardado"></p>
+        <label>Chat
+          <span class="fila">
+            <input type="text" id="avTgChat" inputmode="numeric" placeholder="Número de chat">
+            <button type="button" id="btnDetectarChat">Detectar chat</button>
+          </span>
+        </label>
+        <p class="sub" id="avTgChatNombre"></p>
+        <button type="button" id="btnBorrarTelegram" class="enlace peligro-txt">Quitar Telegram</button>
+      </fieldset>
+
+      <fieldset>
+        <legend>Email (opcional)</legend>
+        <label>Dirección
+          <input type="email" id="avEmail" autocomplete="email" placeholder="tu@correo.com">
+        </label>
+      </fieldset>
+
+      <p class="sub" id="avEstado" role="status"></p>
+      <div class="acciones">
+        <button type="button" id="btnProbarAviso" class="izq">Guardar y probar</button>
+        <button value="cancelar" formnovalidate>Cerrar</button>
+        <button type="button" id="btnGuardarAvisos" class="primario">Guardar</button>
       </div>
     </form>
   </dialog>

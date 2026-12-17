@@ -5,18 +5,64 @@
 //  - Reporta el estado a Google Sheets a través de un Apps Script (Web App).
 //  - Recibe comandos: habilitar/cortar sirena y armar/desarmar (entrada A/D).
 //
+//  - WiFi, URL del Apps Script y token se cargan desde el portal de
+//    configuración (red "Alarma-Config", ver portal.ino) y se guardan en la
+//    memoria interna del ESP32.
+//
 //  Placa: ESP32 Dev Module (ESP32-WROOM-32)
-//  Librerías: ArduinoJson v7 (Benoit Blanchon). El resto viene con el core ESP32.
-//  Antes de compilar: copiar config.example.h como config.h y completarlo.
+//  Librerías: ArduinoJson v6 o v7 (Benoit Blanchon). El resto viene con el core ESP32.
+//  Antes de compilar: copiar config.example.h como config.h (pines y opciones).
 // ============================================================================
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <ArduinoJson.h>
 #include "driver/gpio.h"
 #include "esp_task_wdt.h"
 #include "esp_arduino_version.h"
 #include "config.h"
+
+// Valores opcionales: si config.h no los define, se usan estos.
+// WIFI_SSID / WIFI_PASS / SCRIPT_URL / API_TOKEN solo sirven como valores
+// iniciales: lo que se guarde desde el portal tiene prioridad.
+#ifndef WIFI_SSID
+#define WIFI_SSID ""
+#endif
+#ifndef WIFI_PASS
+#define WIFI_PASS ""
+#endif
+#ifndef SCRIPT_URL
+#define SCRIPT_URL ""
+#endif
+#ifndef API_TOKEN
+#define API_TOKEN ""
+#endif
+#ifndef AP_SSID
+#define AP_SSID "Alarma-Config"
+#endif
+#ifndef AP_PASS
+#define AP_PASS "alarma1234"
+#endif
+#ifndef PIN_BOTON_CONFIG
+#define PIN_BOTON_CONFIG 0          // botón BOOT de la placa
+#endif
+#ifndef BOTON_CONFIG_MS
+#define BOTON_CONFIG_MS 5000        // mantener apretado para abrir el portal
+#endif
+#ifndef PORTAL_TIMEOUT_MS
+#define PORTAL_TIMEOUT_MS 300000    // el portal se cierra tras 5 min sin uso
+#endif
+#ifndef PORTAL_SIN_WIFI_MS
+#define PORTAL_SIN_WIFI_MS 300000   // abre el portal tras 5 min sin poder conectarse
+#endif
+
+// Ajustes guardados en la memoria interna (NVS)
+// (las funciones cargarAjustes/guardarAjustes están más abajo: el IDE de Arduino
+//  inserta los prototipos antes de la primera función y necesita ver antes los structs)
+struct Ajustes {
+  String ssid, pass, url, token;
+} aj;
 
 // Compatibilidad ArduinoJson v6 y v7
 #if ARDUINOJSON_VERSION_MAJOR >= 7
@@ -300,6 +346,29 @@ void avanzarSecuencia(uint32_t ahora) {
 }
 
 // ---------------------------------------------------------------------------
+//  Ajustes en memoria interna (NVS)
+// ---------------------------------------------------------------------------
+void cargarAjustes() {
+  Preferences p;
+  p.begin("alarma", true);
+  aj.ssid = p.getString("ssid", WIFI_SSID);
+  aj.pass = p.getString("pass", WIFI_PASS);
+  aj.url = p.getString("url", SCRIPT_URL);
+  aj.token = p.getString("token", API_TOKEN);
+  p.end();
+}
+
+void guardarAjustes() {
+  Preferences p;
+  p.begin("alarma", false);
+  p.putString("ssid", aj.ssid);
+  p.putString("pass", aj.pass);
+  p.putString("url", aj.url);
+  p.putString("token", aj.token);
+  p.end();
+}
+
+// ---------------------------------------------------------------------------
 //  Comunicación con el Apps Script
 // ---------------------------------------------------------------------------
 String urlEncode(const String &s) {
@@ -345,6 +414,14 @@ void aplicarComandos(JsonVariantConst c) {
 }
 
 bool enviarReporte() {
+  if (aj.url.isEmpty() || aj.token.isEmpty()) {
+    static uint32_t ultimoAviso = 0;
+    if (millis() - ultimoAviso > 60000) {
+      ultimoAviso = millis();
+      Serial.println("[HTTP] Falta la URL o el token: cárgalos en el portal (red " AP_SSID ")");
+    }
+    return false;
+  }
   DOC_JSON(doc);
   JsonArray z = doc["z"].to<JsonArray>();
   for (int i = 0; i < 4; i++) z.add(zonasRep[i]);
@@ -372,8 +449,7 @@ bool enviarReporte() {
 
   String json;
   serializeJson(doc, json);
-  String url = String(SCRIPT_URL) + "?accion=reporte&token=" + urlEncode(API_TOKEN) +
-               "&datos=" + urlEncode(json);
+  String url = aj.url + "?accion=reporte&token=" + urlEncode(aj.token) + "&datos=" + urlEncode(json);
 
   WiFiClientSecure cliente;
   cliente.setInsecure();  // sin validar certificado (ver docs para fijar la CA raíz)
@@ -418,19 +494,64 @@ bool enviarReporte() {
 // ---------------------------------------------------------------------------
 //  WiFi
 // ---------------------------------------------------------------------------
+uint32_t ultimoIntentoWiFi = 0;
+
+// Conecta (o reconecta) con los ajustes actuales. La usa también el portal al guardar.
+void conectarWiFi() {
+  ultimoIntentoWiFi = millis();
+  if (aj.ssid.isEmpty()) return;
+  Serial.printf("[WiFi] Conectando a \"%s\"...\n", aj.ssid.c_str());
+  WiFi.disconnect();
+  WiFi.begin(aj.ssid.c_str(), aj.pass.c_str());
+}
+
 void mantenerWiFi(uint32_t ahora) {
-  static uint32_t ultimoIntento = 0;
   static bool estabaConectado = false;
+  static uint32_t desconectadoDesde = 0;
+  static bool portalAbiertoEnEstaCaida = false;
+
+  // Sin red configurada: portal abierto sin límite de tiempo hasta que se configure.
+  if (aj.ssid.isEmpty()) {
+    if (!portalActivo()) abrirPortal(true, "no hay red WiFi configurada");
+    return;
+  }
+
   bool conectado = WiFi.status() == WL_CONNECTED;
   if (conectado != estabaConectado) {
     estabaConectado = conectado;
-    if (conectado) Serial.printf("[WiFi] Conectado, IP %s\n", WiFi.localIP().toString().c_str());
-    else Serial.println("[WiFi] Desconectado");
+    if (conectado) {
+      Serial.printf("[WiFi] Conectado, IP %s\n", WiFi.localIP().toString().c_str());
+      portalAbiertoEnEstaCaida = false;
+    } else {
+      Serial.println("[WiFi] Desconectado");
+      desconectadoDesde = ahora;
+    }
   }
-  if (!conectado && ahora - ultimoIntento >= 15000) {
-    ultimoIntento = ahora;
-    WiFi.disconnect();
-    WiFi.begin(WIFI_SSID, WIFI_PASS);
+  if (conectado) return;
+
+  // Tras PORTAL_SIN_WIFI_MS sin conexión se abre el portal (una vez por caída)
+  if (!portalAbiertoEnEstaCaida && ahora - desconectadoDesde >= PORTAL_SIN_WIFI_MS) {
+    portalAbiertoEnEstaCaida = true;
+    abrirPortal(false, "no se pudo conectar al WiFi");
+  }
+
+  // Reintentos. Con alguien conectado al portal no se reintenta: el escaneo
+  // de canales del ESP32 cortaría la conexión del celular.
+  if (portalClientes() == 0 && ahora - ultimoIntentoWiFi >= 15000) conectarWiFi();
+}
+
+void revisarBotonConfig(uint32_t ahora) {
+  static uint32_t apretadoDesde = 0;
+  static bool disparado = false;
+  if (digitalRead(PIN_BOTON_CONFIG) == LOW) {
+    if (apretadoDesde == 0) apretadoDesde = ahora ? ahora : 1;
+    if (!disparado && ahora - apretadoDesde >= BOTON_CONFIG_MS) {
+      disparado = true;
+      abrirPortal(false, "botón de configuración");
+    }
+  } else {
+    apretadoDesde = 0;
+    disparado = false;
   }
 }
 
@@ -464,9 +585,14 @@ void setup() {
 
   xTaskCreatePinnedToCore(tareaMuestreo, "muestreo", 3072, nullptr, 2, nullptr, 1);
 
+  pinMode(PIN_BOTON_CONFIG, INPUT_PULLUP);
+  cargarAjustes();
+  Serial.printf("[CONFIG] Red: \"%s\" | URL: %s | token: %s\n", aj.ssid.c_str(),
+                aj.url.isEmpty() ? "(falta)" : "ok", aj.token.isEmpty() ? "(falta)" : "ok");
+
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  conectarWiFi();
 }
 
 void loop() {
@@ -475,7 +601,9 @@ void loop() {
   static uint32_t ultimoLog = 0;
   uint32_t ahora = millis();
 
+  revisarBotonConfig(ahora);
   mantenerWiFi(ahora);
+  atenderPortal(ahora);
   detectarCambios(ahora);
   avanzarSecuencia(ahora);
 

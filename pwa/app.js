@@ -337,6 +337,100 @@ $('btnNotif').addEventListener('click', async () => {
   actualizarBotonNotif();
 });
 
+// ---------------------------------------------------------------------------
+//  Avisos (Telegram / email): se guardan en el Apps Script, no en el celular
+// ---------------------------------------------------------------------------
+function avEstado(msg, error) {
+  const e = $('avEstado');
+  e.textContent = msg || '';
+  e.style.color = error ? 'var(--mal)' : '';
+}
+
+function mostrarAvisos(a) {
+  $('avTgToken').value = '';
+  $('avTgGuardado').textContent = a.telegram_token ? 'Token guardado: ' + a.telegram_token + ' (deja el campo vacío para no cambiarlo)' : 'Sin token guardado';
+  $('avTgChat').value = a.telegram_chat || '';
+  $('avTgChatNombre').textContent = a.telegram_chat_nombre ? 'Chat: ' + a.telegram_chat_nombre : '';
+  $('avEmail').value = a.email || '';
+  $('btnBorrarTelegram').hidden = !a.telegram_token;
+}
+
+async function abrirAvisos() {
+  if (!cfg.url || !cfg.token) { toast('Primero configura la URL y el token'); return; }
+  avEstado('Cargando…');
+  $('dlgAvisos').showModal();
+  try {
+    mostrarAvisos(await api('avisos'));
+    avEstado('');
+  } catch (e) {
+    avEstado('No se pudo cargar: ' + e.message, true);
+  }
+}
+
+async function guardarAvisos() {
+  const datosAv = {
+    tg_token: $('avTgToken').value.trim(),
+    tg_chat: $('avTgChat').value.trim(),
+    email: $('avEmail').value.trim(),
+  };
+  if (avisosChatNombre !== null) datosAv.tg_chat_nombre = avisosChatNombre;
+  const r = await api('avisos_guardar', datosAv);
+  avisosChatNombre = null;
+  mostrarAvisos(r);
+  return r;
+}
+
+let avisosChatNombre = null;
+
+$('btnAbrirAvisos').addEventListener('click', () => { $('dlgConfig').close(); abrirAvisos(); });
+$('btnAvisosPie').addEventListener('click', abrirAvisos);
+
+$('btnDetectarChat').addEventListener('click', async () => {
+  avEstado('Buscando el chat…');
+  try {
+    const r = await api('detectar_chat', { tg_token: $('avTgToken').value.trim() });
+    $('avTgChat').value = r.chat_id;
+    avisosChatNombre = r.nombre || '';
+    $('avTgChatNombre').textContent = r.nombre ? 'Chat: ' + r.nombre : '';
+    avEstado('Chat encontrado. Toca Guardar.');
+  } catch (e) {
+    avEstado(e.message, true);
+  }
+});
+
+$('btnGuardarAvisos').addEventListener('click', async () => {
+  avEstado('Guardando…');
+  try {
+    await guardarAvisos();
+    avEstado('Guardado ✔');
+  } catch (e) {
+    avEstado('No se pudo guardar: ' + e.message, true);
+  }
+});
+
+$('btnProbarAviso').addEventListener('click', async () => {
+  avEstado('Guardando y enviando prueba…');
+  try {
+    await guardarAvisos();
+    const r = (await api('probar_aviso')).resultado || {};
+    const linea = (nombre, v) => nombre + ': ' + (v === 'ok' ? 'enviado ✔' : v);
+    const error = r.telegram !== 'ok' && r.email !== 'ok';
+    avEstado(linea('Telegram', r.telegram) + ' · ' + linea('Email', r.email), error);
+  } catch (e) {
+    avEstado('No se pudo: ' + e.message, true);
+  }
+});
+
+$('btnBorrarTelegram').addEventListener('click', async () => {
+  if (!confirm('¿Quitar el bot de Telegram? No vas a recibir más avisos por ahí.')) return;
+  try {
+    mostrarAvisos(await api('avisos_guardar', { borrar_telegram: true }));
+    avEstado('Telegram quitado');
+  } catch (e) {
+    avEstado('No se pudo: ' + e.message, true);
+  }
+});
+
 function actualizarBotonNotif() {
   const b = $('btnNotif');
   b.hidden = !('Notification' in window) || Notification.permission === 'granted';

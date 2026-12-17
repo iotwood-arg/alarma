@@ -36,16 +36,7 @@ ESP32 ──HTTPS──► Apps Script (Web App) ◄──HTTPS── PWA (GitHu
 
 > Si después cambias el código, usa **Implementar → Administrar implementaciones → editar (lápiz) → Versión: nueva**. Así la URL no cambia.
 
-### Avisos por Telegram (recomendado)
-1. En Telegram, habla con **@BotFather** y envía `/newbot`. Copia el **token del bot**.
-2. Envía cualquier mensaje a tu bot nuevo.
-3. Abre en el navegador `https://api.telegram.org/bot<TOKEN_DEL_BOT>/getUpdates` y busca `"chat":{"id": ...}`. Ese número es tu **chat_id**.
-4. En Apps Script, ve a **Configuración del proyecto (⚙) → Propiedades del script** y agrega:
-   - `TELEGRAM_TOKEN` = el token del bot
-   - `TELEGRAM_CHAT_ID` = el chat_id
-5. Ejecuta **`probarAviso`** y comprueba que te llega el mensaje.
-
-Si prefieres avisos por email, agrega la propiedad `EMAIL_AVISOS` con tu dirección. Puedes usar las dos.
+Los avisos por Telegram o email se configuran después, **desde la app** (sección 3).
 
 ### Probar la API
 ```bash
@@ -58,26 +49,46 @@ Debe responder un JSON con `"ok":true`.
 ## 2. Firmware del ESP32
 
 1. En Arduino IDE, instala el soporte para placas **esp32** (Espressif, probado con 3.0.3) y la librería **ArduinoJson** (sirven la v6 y la v7).
-2. Copia `firmware/alarma_esp32/config.example.h` como **`config.h`** y completa:
-   - WiFi
-   - `SCRIPT_URL`
-   - `API_TOKEN`
+2. Copia `firmware/alarma_esp32/config.example.h` como **`config.h`** y revisa:
+   - **`AP_PASS`**: la clave de la red de configuración. Cámbiala, porque la de ejemplo es pública.
    - Los niveles activos según cómo cableaste las entradas (ver [docs/conexionado.md](docs/conexionado.md)).
 3. Placa: **ESP32 Dev Module**. Carga el programa y abre el **Monitor Serie a 115200**.
-4. Cada 5 s aparece una línea `[ESTADO] Z1:... Z2:...`. Abre puertas y pasa frente a los PIR para comprobar que cada zona cambia.
-5. Arma la central y comprueba que las zonas pasan a `parpadeo`. Si alguna aparece como `ENCENDIDO` estando armada, el parpadeo de tu central es más lento: sube `ESTABLE_MS` en `config.h`. Ten en cuenta que las aperturas más cortas que `ESTABLE_MS` (~1,2 s) no se registran.
 
-`config.h` está en `.gitignore`: tus claves no se suben a GitHub.
+### Configurar el WiFi desde el celular
+4. La primera vez, el ESP32 crea la red WiFi **`Alarma-Config`**. Conéctate con el celular usando la clave `AP_PASS`.
+5. Se abre sola la página de configuración. Si no aparece, entra a **http://192.168.4.1**. Completa:
+   - La **red WiFi** de tu casa (aparece en una lista) y su **clave**.
+   - La **URL del Apps Script** y el **TOKEN**.
+6. Toca **Guardar y conectar**. Los datos quedan guardados en el ESP32 y no se pierden al cortarse la luz.
+
+Más adelante, para cambiar algo (por ejemplo, la clave del WiFi), **mantén apretado el botón BOOT de la placa unos 5 s** y vuelve a entrar a `Alarma-Config`. La red de configuración también se abre sola si el ESP32 pasa 5 minutos sin poder conectarse, y se cierra sola a los 5 minutos sin uso. Mientras está abierta, la alarma y la sirena siguen funcionando normalmente.
+
+En los campos de clave y token, si los dejas vacíos se mantiene lo que ya estaba guardado.
+
+### Probar las zonas
+7. Cada 5 s aparece en el Monitor Serie una línea `[ESTADO] Z1:... Z2:...`. Abre puertas y pasa frente a los PIR para comprobar que cada zona cambia.
+8. Arma la central y comprueba que las zonas pasan a `parpadeo`. Si alguna aparece como `ENCENDIDO` estando armada, el parpadeo de tu central es más lento: sube `ESTABLE_MS` en `config.h`. Ten en cuenta que las aperturas más cortas que `ESTABLE_MS` (~1,2 s) no se registran.
+
+`config.h` está en `.gitignore`, así que tu clave del portal no se sube a GitHub.
 
 ---
 
 ## 3. App (PWA) en GitHub Pages
 
-1. Crea un repositorio en GitHub y sube esta carpeta (sin `config.h`).
-2. En el repositorio, ve a **Settings → Pages → Source: GitHub Actions**. El flujo [.github/workflows/pages.yml](.github/workflows/pages.yml) publica la carpeta `pwa/` en cada push a `main`.
+1. La app está publicada en **https://iotwood-arg.github.io/alarma/** (repositorio `iotwood-arg/alarma`).
+2. El flujo [.github/workflows/pages.yml](.github/workflows/pages.yml) vuelve a publicar la carpeta `pwa/` en cada push a `main`. En GitHub, **Settings → Pages → Source** debe estar en **GitHub Actions**.
 3. Abre la URL de Pages en el celular. Toca **⚙** y pega la **URL del Apps Script** y el **TOKEN**. Se guardan solo en ese dispositivo, nunca en el repositorio.
 4. En el menú del navegador, elige **"Agregar a la pantalla de inicio"** o **"Instalar app"**.
 5. En cada zona, toca **Editar** y carga el nombre y los sensores, por ejemplo: "Puertas: principal, cocina, patio".
+
+### Avisos por Telegram o email (desde la app)
+1. En Telegram, abre **@BotFather**, envía `/newbot` y copia el **token del bot**.
+2. Abre tu bot nuevo y envíale cualquier mensaje, por ejemplo "hola".
+3. En la app, toca **⚙ → 🔔 Avisos…**, o el enlace del final de la página. Pega el token y toca **Detectar chat**: la app encuentra sola tu chat.
+4. Si quieres, agrega también un **email**.
+5. Toca **Guardar y probar**. Te debe llegar un mensaje de prueba, y la app muestra si cada canal funcionó.
+
+El token del bot se guarda en el Apps Script, no en el celular, y la app nunca lo vuelve a mostrar completo. Los avisos llegan aunque la app esté cerrada.
 
 Para probarla en la PC sin publicar: `npx serve pwa` y abre `http://localhost:3000`.
 

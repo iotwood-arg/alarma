@@ -16,6 +16,7 @@
 | GPIO 18 | Relé de sirena (contacto NA) | módulo de relé IN1 | §6 |
 | GPIO 19 | Relé A/D | módulo de relé IN2 | §7 |
 | GPIO 23 | Reset del relé biestable (solo si se usa) | — | §7 |
+| GPIO 0 | Botón BOOT de la placa: 5 s apretado abre el portal de configuración | — | — |
 | VIN / 5V | Alimentación | salida del step-down 12→5 V | §2 |
 | GND | Masa | borne **–** de 12 V de la central | — |
 

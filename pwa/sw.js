@@ -1,6 +1,6 @@
 // Service worker: guarda la "cáscara" de la app para que abra rápido y sin red.
 // Las llamadas al Apps Script (otro dominio) siempre van a la red.
-const CACHE = 'alarma-v1';
+const CACHE = 'alarma-v2';
 const ARCHIVOS = ['./', 'index.html', 'app.js', 'styles.css', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

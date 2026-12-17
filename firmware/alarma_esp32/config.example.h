@@ -5,13 +5,24 @@
 // ============================================================================
 #pragma once
 
-// ---------- Red y nube ----------
-#define WIFI_SSID   "MiWiFi"
-#define WIFI_PASS   "MiClaveWiFi"
-// URL de la implementación del Apps Script (termina en /exec)
-#define SCRIPT_URL  "https://script.google.com/macros/s/XXXXXXXXXXXXXXXX/exec"
-// Token que muestra la función configurarPlanilla() del Apps Script
-#define API_TOKEN   "pega-aqui-el-token"
+// ---------- Red y nube: se cargan desde el PORTAL de configuración ----------
+// La red WiFi, la URL del Apps Script y el token se configuran desde el celular:
+// conéctate a la red "Alarma-Config" que crea el ESP32 y entra a http://192.168.4.1
+// El portal se abre solo la primera vez, o manteniendo apretado el botón BOOT 5 s.
+//
+// Red y clave del portal. CAMBIA la clave (mínimo 8 caracteres): el repositorio es público.
+#define AP_SSID  "Alarma-Config"
+#define AP_PASS  "alarma1234"
+#define PIN_BOTON_CONFIG 0          // botón BOOT de la placa
+#define BOTON_CONFIG_MS  5000       // tiempo apretado para abrir el portal
+#define PORTAL_TIMEOUT_MS  300000   // se cierra tras 5 min sin uso
+#define PORTAL_SIN_WIFI_MS 300000   // se abre solo tras 5 min sin poder conectarse
+
+// Opcional: valores iniciales (lo guardado desde el portal tiene prioridad).
+// #define WIFI_SSID  "MiWiFi"
+// #define WIFI_PASS  "MiClaveWiFi"
+// #define SCRIPT_URL "https://script.google.com/macros/s/XXXX/exec"
+// #define API_TOKEN  "token"
 
 // ---------- Entradas (señales de la central) ----------
 // Zonas 1..4 = LEDs de zona del panel frontal
