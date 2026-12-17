@@ -1,0 +1,16 @@
+# Credenciales del firmware (WiFi, URL del Apps Script, token)
+firmware/alarma_esp32/config.h
+
+# Manual de la central (material de terceros, no se publica)
+*.pdf
+
+# Compilación
+.pio/
+build/
+*.bin
+*.elf
+
+# Sistema
+.DS_Store
+Thumbs.db
+.vscode/

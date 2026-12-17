@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>Alarma</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="barra">
+    <h1>Alarma</h1>
+    <span id="conexion" class="chip">—</span>
+    <button id="btnConfig" class="icono" aria-label="Configuración">⚙</button>
+  </header>
+
+  <main>
+    <section id="avisoConfig" class="tarjeta aviso" hidden>
+      <p>Configura la URL del Apps Script y el token para empezar.</p>
+      <button class="primario" id="btnConfig2">Configurar</button>
+    </section>
+
+    <section id="bannerSirena" class="banner peligro" hidden>
+      <strong>🚨 ¡SIRENA SONANDO!</strong>
+      <span id="bannerZonas"></span>
+      <button id="btnSilenciar" class="primario">Silenciar sirena</button>
+    </section>
+
+    <section id="bannerCorte" class="banner advertencia" hidden>
+      <span>🔇 La sirena está <strong>cortada</strong>: aunque se dispare la alarma, no va a sonar.</span>
+      <span id="corteEstado" class="sub"></span>
+    </section>
+
+    <section class="tarjeta resumen">
+      <div class="estado-grande" id="estadoArmado">
+        <span class="punto"></span>
+        <span class="texto">—</span>
+      </div>
+      <button id="btnArmar" class="primario grande" disabled>—</button>
+      <p id="estadoSolicitud" class="sub"></p>
+
+      <label class="interruptor">
+        <input type="checkbox" id="chkSirena">
+        <span class="deslizador"></span>
+        <span>Sirena habilitada</span>
+      </label>
+
+      <dl class="datos">
+        <div><dt>Último contacto</dt><dd id="ultimoContacto">—</dd></div>
+        <div><dt>WiFi</dt><dd id="rssi">—</dd></div>
+        <div><dt>Batería</dt><dd id="bateria">—</dd></div>
+      </dl>
+    </section>
+
+    <h2>Zonas</h2>
+    <section id="zonas" class="zonas"></section>
+
+    <h2>Eventos</h2>
+    <section class="tarjeta">
+      <ul id="eventos" class="eventos"></ul>
+    </section>
+
+    <p class="pie">
+      <button id="btnNotif" class="enlace">Activar avisos en este dispositivo</button>
+    </p>
+  </main>
+
+  <dialog id="dlgConfig">
+    <form method="dialog" id="formConfig">
+      <h3>Configuración</h3>
+      <label>URL del Apps Script (termina en /exec)
+        <input type="url" id="cfgUrl" required placeholder="https://script.google.com/macros/s/.../exec">
+      </label>
+      <label>Token
+        <input type="password" id="cfgToken" required autocomplete="off">
+      </label>
+      <p class="sub">Se guardan solo en este dispositivo.</p>
+      <div class="acciones">
+        <button value="cancelar" formnovalidate>Cancelar</button>
+        <button value="guardar" class="primario">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgZona">
+    <form method="dialog" id="formZona">
+      <h3 id="zonaTitulo">Zona</h3>
+      <label>Nombre
+        <input type="text" id="zonaNombre" maxlength="60" required>
+      </label>
+      <label>Sensores (uno por línea)
+        <textarea id="zonaSensores" rows="5" maxlength="500" placeholder="Puerta principal (inalámbrico)&#10;PIR living (cableado)"></textarea>
+      </label>
+      <div class="acciones">
+        <button value="cancelar" formnovalidate>Cancelar</button>
+        <button value="guardar" class="primario">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

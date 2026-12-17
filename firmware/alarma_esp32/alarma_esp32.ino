@@ -1,0 +1,502 @@
+// ============================================================================
+//  Supervisor ESP32 para la central de alarma PPA Codigus 4D
+//
+//  - Lee los LEDs de zona, el borne LED (armado) y el borne +SIR- (sirena).
+//  - Reporta el estado a Google Sheets a través de un Apps Script (Web App).
+//  - Recibe comandos: habilitar/cortar sirena y armar/desarmar (entrada A/D).
+//
+//  Placa: ESP32 Dev Module (ESP32-WROOM-32)
+//  Librerías: ArduinoJson v7 (Benoit Blanchon). El resto viene con el core ESP32.
+//  Antes de compilar: copiar config.example.h como config.h y completarlo.
+// ============================================================================
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include "driver/gpio.h"
+#include "esp_task_wdt.h"
+#include "esp_arduino_version.h"
+#include "config.h"
+
+// Compatibilidad ArduinoJson v6 y v7
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+#define DOC_JSON(nombre) JsonDocument nombre
+#define NUEVO_OBJETO(arr) (arr).add<JsonObject>()
+#else
+#define DOC_JSON(nombre) DynamicJsonDocument nombre(3072)
+#define NUEVO_OBJETO(arr) (arr).createNestedObject()
+#endif
+
+// ---------------------------------------------------------------------------
+//  Lectura de señales: muestreo cada 1 ms en una tarea propia.
+//  Cada 100 ms (subventana) se anota si la señal estuvo activa al menos una
+//  vez (esto tolera LEDs multiplexados). Luego, por bordes (cambios):
+//    - sin bordes durante ESTABLE_MS           -> APAGADO o ENCENDIDO
+//    - 4 bordes dentro de VENTANA_PARPADEO_MS  -> PARPADEO (zona armada)
+//    - otro caso                               -> se mantiene el estado anterior
+//  Así un parpadeo lento (hasta ~1,4 s por fase) no se confunde con "abierta".
+// ---------------------------------------------------------------------------
+enum Nivel : uint8_t { APAGADO = 0, ENCENDIDO = 1, PARPADEO = 2 };
+
+struct Canal {
+  uint8_t pin;
+  uint8_t activo;
+  bool vistoEnSub;
+  uint8_t valor;          // valor de la última subventana (0/1)
+  uint32_t bordes[4];     // instantes de los últimos 4 bordes (anillo)
+  uint8_t iBorde;         // posición del borde más viejo / próximo a escribir
+  uint8_t nBordes;        // cuántos bordes hay registrados (máx. 4)
+  uint32_t ultimoBorde;
+  volatile uint8_t estable;
+};
+
+enum { C_Z1 = 0, C_Z2, C_Z3, C_Z4, C_ARMADO, C_SIRENA, N_CANALES };
+
+Canal canales[N_CANALES] = {
+  {PIN_ZONA1, ZONAS_ACTIVO},
+  {PIN_ZONA2, ZONAS_ACTIVO},
+  {PIN_ZONA3, ZONAS_ACTIVO},
+  {PIN_ZONA4, ZONAS_ACTIVO},
+  {PIN_ARMADO, ARMADO_ACTIVO},
+  {PIN_SIRENA, SIRENA_ACTIVO},
+};
+
+static void procesarSubventana(Canal &c, uint32_t ahora) {
+  uint8_t v = c.vistoEnSub ? 1 : 0;
+  c.vistoEnSub = false;
+  if (v != c.valor) {
+    c.valor = v;
+    c.bordes[c.iBorde] = ahora;
+    c.iBorde = (c.iBorde + 1) & 3;
+    if (c.nBordes < 4) c.nBordes++;
+    c.ultimoBorde = ahora;
+  }
+  if (ahora - c.ultimoBorde >= ESTABLE_MS) {
+    c.estable = v ? ENCENDIDO : APAGADO;
+  } else if (c.nBordes == 4 && ahora - c.bordes[c.iBorde] <= VENTANA_PARPADEO_MS) {
+    c.estable = PARPADEO;  // bordes[iBorde] es el más viejo de los 4
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Relés
+// ---------------------------------------------------------------------------
+static const uint8_t RELE_ON = RELE_ACTIVO_ALTO ? HIGH : LOW;
+static const uint8_t RELE_OFF = RELE_ACTIVO_ALTO ? LOW : HIGH;
+
+static void salidaEnReposo(uint8_t pin) {
+  // Fija el nivel de reposo antes de pasar a salida para no "pulsar" el relé.
+  gpio_set_level((gpio_num_t)pin, RELE_OFF);
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, RELE_OFF);
+}
+
+// Sirena en el contacto NA del relé 1, alimentada desde +SIR de la central:
+// el relé copia la salida de sirena de la central (cada 100 ms) mientras la
+// sirena esté habilitada desde la app. Al arrancar queda HABILITADA, para que
+// la alarma suene aunque todavía no haya WiFi.
+volatile bool sirenaHabilitada = true;
+volatile bool releSirenaOn = false;
+
+void setSirenaHabilitada(bool hab) {
+  if (hab == sirenaHabilitada) return;
+  sirenaHabilitada = hab;
+  Serial.printf("[SIRENA] %s desde la app\n", hab ? "Habilitada" : "CORTADA");
+}
+
+// ---------------------------------------------------------------------------
+//  Tarea de muestreo (núcleo 1, prioridad 2): no depende de la red, así la
+//  sirena responde aunque el loop esté esperando una respuesta HTTP.
+// ---------------------------------------------------------------------------
+void tareaMuestreo(void *) {
+  esp_task_wdt_add(nullptr);  // si esta tarea se cuelga, el ESP32 se reinicia
+  TickType_t ultimo = xTaskGetTickCount();
+  uint16_t ms = 0;
+  for (;;) {
+    for (auto &c : canales) {
+      if (digitalRead(c.pin) == c.activo) c.vistoEnSub = true;
+    }
+    if (++ms >= SUBVENTANA_MS) {
+      ms = 0;
+      uint32_t t = millis();
+      for (auto &c : canales) procesarSubventana(c, t);
+
+      bool activar = sirenaHabilitada && canales[C_SIRENA].valor;
+      if (activar != releSirenaOn) {
+        releSirenaOn = activar;
+        digitalWrite(PIN_RELE_SIRENA, activar ? RELE_ON : RELE_OFF);
+      }
+      esp_task_wdt_reset();
+    }
+    vTaskDelayUntil(&ultimo, pdMS_TO_TICKS(1) ? pdMS_TO_TICKS(1) : 1);
+  }
+}
+
+// Pone el contacto A/D-COM cerrado (true) o abierto (false).
+void setAD(bool cerrado) {
+#if RELE_AD_BIESTABLE
+  uint8_t pin = cerrado ? PIN_RELE_AD_SET : PIN_RELE_AD_RESET;
+  digitalWrite(pin, RELE_ON);
+  delay(PULSO_BIESTABLE_MS);
+  digitalWrite(pin, RELE_OFF);
+#else
+  digitalWrite(PIN_RELE_AD, cerrado ? RELE_ON : RELE_OFF);
+#endif
+  Serial.printf("[RELE] A/D %s\n", cerrado ? "CERRADO" : "ABIERTO");
+}
+
+// ---------------------------------------------------------------------------
+//  Estado y eventos
+// ---------------------------------------------------------------------------
+struct Evento {
+  char tipo[16];
+  uint8_t zonas;  // bit 0 = zona 1 ... bit 3 = zona 4
+  char detalle[48];
+};
+
+static const uint8_t MAX_EVENTOS = 12;
+Evento cola[MAX_EVENTOS];
+uint8_t nCola = 0;
+
+void encolar(const char *tipo, uint8_t zonas = 0, const char *detalle = "") {
+  if (nCola == MAX_EVENTOS) {  // descarta el más viejo
+    memmove(cola, cola + 1, sizeof(Evento) * (MAX_EVENTOS - 1));
+    nCola--;
+  }
+  Evento &e = cola[nCola++];
+  strlcpy(e.tipo, tipo, sizeof(e.tipo));
+  e.zonas = zonas;
+  strlcpy(e.detalle, detalle, sizeof(e.detalle));
+  Serial.printf("[EVENTO] %s zonas=0x%X %s\n", tipo, zonas, detalle);
+}
+
+uint8_t zonasRep[4] = {0, 0, 0, 0};
+bool armadoRep = false;
+bool sirenaRep = false;
+bool sirenaSenal = false;
+uint32_t sirenaDesde = 0;
+uint32_t ultimaApertura[4] = {0, 0, 0, 0};
+bool huboApertura[4] = {false, false, false, false};
+bool inicializado = false;
+bool forzarReporte = true;
+
+bool armadoActual() { return canales[C_ARMADO].estable != APAGADO; }
+
+uint8_t zonasAbiertasMask() {
+  uint8_t m = 0;
+  for (int i = 0; i < 4; i++)
+    if (canales[C_Z1 + i].estable == ENCENDIDO) m |= (1 << i);
+  return m;
+}
+
+void detectarCambios(uint32_t ahora) {
+  if (!inicializado) {
+    if (ahora < ARRANQUE_MS) return;
+    for (int i = 0; i < 4; i++) zonasRep[i] = canales[C_Z1 + i].estable;
+    armadoRep = armadoActual();
+    inicializado = true;
+    encolar("inicio", 0, "ESP32 iniciado");
+    forzarReporte = true;
+    return;
+  }
+
+  // Zonas
+  for (int i = 0; i < 4; i++) {
+    uint8_t n = canales[C_Z1 + i].estable;
+    if (n == zonasRep[i]) continue;
+    if (n == ENCENDIDO) {
+      encolar("zona_abierta", 1 << i);
+      ultimaApertura[i] = ahora;
+      huboApertura[i] = true;
+    } else if (zonasRep[i] == ENCENDIDO) {
+      encolar("zona_cerrada", 1 << i);
+    }
+    zonasRep[i] = n;
+    forzarReporte = true;
+  }
+
+  // Armado
+  bool a = armadoActual();
+  if (a != armadoRep) {
+    armadoRep = a;
+    encolar(a ? "armado" : "desarmado");
+    forzarReporte = true;
+  }
+
+  // Sirena: nivel fijo durante SIRENA_MIN_MS (los beeps de arme/desarme dan PARPADEO y se ignoran)
+  bool senal = canales[C_SIRENA].estable == ENCENDIDO;
+  if (senal && !sirenaSenal) sirenaDesde = ahora;
+  sirenaSenal = senal;
+  bool sonando = senal && (ahora - sirenaDesde >= SIRENA_MIN_MS);
+  if (sonando != sirenaRep) {
+    sirenaRep = sonando;
+    if (sonando) {
+      uint8_t m = zonasAbiertasMask();
+      for (int i = 0; i < 4; i++)
+        if (huboApertura[i] && ahora - ultimaApertura[i] <= VENTANA_DISPARO_MS) m |= (1 << i);
+      encolar("disparo", m, sirenaHabilitada ? "" : "sirena cortada desde la app");
+    } else {
+      encolar("fin_disparo");
+    }
+    forzarReporte = true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Secuencia de arme/desarme por la entrada A/D (actúa por flanco):
+//    armar:    abrir contacto -> esperar -> cerrar  (flanco de cierre = arma)
+//    desarmar: cerrar contacto -> esperar -> abrir  (flanco de apertura = desarma)
+//  Funciona sin saber la posición previa del relé. La confirmación se toma
+//  del borne LED de la central.
+// ---------------------------------------------------------------------------
+enum Paso { INACTIVA, PREPARANDO, VERIFICANDO };
+Paso paso = INACTIVA;
+bool objetivoArmar = false;
+uint32_t pasoDesde = 0;
+String solicitudEnCurso;
+String ultimoIdProcesado;
+String ackId, ackRes;
+
+void finalizarSolicitud(const String &id, const char *resultado) {
+  ackId = id;
+  ackRes = resultado;
+  forzarReporte = true;
+  Serial.printf("[CMD] Solicitud %s -> %s\n", id.c_str(), resultado);
+}
+
+void iniciarSecuencia(bool armar, const String &id, uint32_t ahora) {
+  if (armar == armadoActual()) {
+    finalizarSolicitud(id, armar ? "ya_armado" : "ya_desarmado");
+    return;
+  }
+  objetivoArmar = armar;
+  solicitudEnCurso = id;
+  setAD(!armar);
+  paso = PREPARANDO;
+  pasoDesde = ahora;
+}
+
+void avanzarSecuencia(uint32_t ahora) {
+  if (paso == PREPARANDO && ahora - pasoDesde >= PULSO_AD_MS) {
+    setAD(objetivoArmar);
+    paso = VERIFICANDO;
+    pasoDesde = ahora;
+  } else if (paso == VERIFICANDO) {
+    if (armadoActual() == objetivoArmar) {
+      finalizarSolicitud(solicitudEnCurso, objetivoArmar ? "armado_ok" : "desarmado_ok");
+      paso = INACTIVA;
+    } else if (ahora - pasoDesde >= VERIFICACION_MS) {
+      if (objetivoArmar) {
+        setAD(false);  // vuelve a reposo (abrir con la central desarmada no hace nada)
+        encolar("falla_armar", zonasAbiertasMask(), "la central no armo (zonas abiertas?)");
+        finalizarSolicitud(solicitudEnCurso, "falla_armar");
+      } else {
+        encolar("falla_desarmar", 0, "la central no desarmo");
+        finalizarSolicitud(solicitudEnCurso, "falla_desarmar");
+      }
+      paso = INACTIVA;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Comunicación con el Apps Script
+// ---------------------------------------------------------------------------
+String urlEncode(const String &s) {
+  static const char *hex = "0123456789ABCDEF";
+  String out;
+  out.reserve(s.length() * 3);
+  for (size_t i = 0; i < s.length(); i++) {
+    uint8_t c = (uint8_t)s[i];
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += (char)c;
+    } else {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 0x0F];
+    }
+  }
+  return out;
+}
+
+float leerBateria() {
+#if BAT_HABILITADA
+  uint32_t mv = 0;
+  for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(PIN_BAT);
+  return (mv / 16.0f) * (BAT_R1 + BAT_R2) / BAT_R2 / 1000.0f;
+#else
+  return NAN;
+#endif
+}
+
+void aplicarComandos(JsonVariantConst c) {
+  if (c.isNull()) return;
+  int sirenaHab = c["s"] | 1;
+  setSirenaHabilitada(sirenaHab != 0);
+
+  const char *a = c["a"] | "";
+  const char *id = c["id"] | "";
+  bool valida = strcmp(a, "armar") == 0 || strcmp(a, "desarmar") == 0;
+  if (valida && *id && ultimoIdProcesado != id && paso == INACTIVA && inicializado) {
+    ultimoIdProcesado = id;
+    Serial.printf("[CMD] %s (id %s)\n", a, id);
+    iniciarSecuencia(strcmp(a, "armar") == 0, String(id), millis());
+  }
+}
+
+bool enviarReporte() {
+  DOC_JSON(doc);
+  JsonArray z = doc["z"].to<JsonArray>();
+  for (int i = 0; i < 4; i++) z.add(zonasRep[i]);
+  doc["armado"] = armadoRep ? 1 : 0;
+  doc["sirena"] = sirenaRep ? 1 : 0;
+  doc["corte"] = sirenaHabilitada ? 0 : 1;
+  doc["rssi"] = WiFi.RSSI();
+  doc["up"] = millis() / 1000;
+  float bat = leerBateria();
+  if (!isnan(bat)) doc["bat"] = roundf(bat * 100) / 100;
+  if (ackId.length()) {
+    doc["ack"] = ackId;
+    doc["res"] = ackRes;
+  }
+  JsonArray ev = doc["ev"].to<JsonArray>();
+  for (uint8_t i = 0; i < nCola; i++) {
+    JsonObject o = NUEVO_OBJETO(ev);
+    o["t"] = cola[i].tipo;
+    JsonArray zz = o["z"].to<JsonArray>();
+    for (int b = 0; b < 4; b++)
+      if (cola[i].zonas & (1 << b)) zz.add(b + 1);
+    if (cola[i].detalle[0]) o["d"] = cola[i].detalle;
+  }
+  uint8_t enviados = nCola;
+
+  String json;
+  serializeJson(doc, json);
+  String url = String(SCRIPT_URL) + "?accion=reporte&token=" + urlEncode(API_TOKEN) +
+               "&datos=" + urlEncode(json);
+
+  WiFiClientSecure cliente;
+  cliente.setInsecure();  // sin validar certificado (ver docs para fijar la CA raíz)
+  HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // Apps Script responde 302
+  http.setTimeout(12000);
+  if (!http.begin(cliente, url)) {
+    Serial.println("[HTTP] No se pudo iniciar la conexion");
+    return false;
+  }
+  int code = http.GET();
+  if (code != 200) {
+    Serial.printf("[HTTP] Error %d\n", code);
+    http.end();
+    return false;
+  }
+  String cuerpo = http.getString();
+  http.end();
+
+  DOC_JSON(r);
+  if (deserializeJson(r, cuerpo)) {
+    Serial.println("[HTTP] Respuesta no es JSON (¿URL o permisos del Apps Script?)");
+    return false;
+  }
+  if (!(r["ok"] | false)) {
+    Serial.printf("[HTTP] Rechazado: %s\n", (const char *)(r["error"] | "?"));
+    return false;
+  }
+
+  // Éxito: se quitan los eventos enviados y el ack
+  if (enviados >= nCola) nCola = 0;
+  else {
+    memmove(cola, cola + enviados, sizeof(Evento) * (nCola - enviados));
+    nCola -= enviados;
+  }
+  ackId = "";
+  ackRes = "";
+  aplicarComandos(r["comandos"]);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+//  WiFi
+// ---------------------------------------------------------------------------
+void mantenerWiFi(uint32_t ahora) {
+  static uint32_t ultimoIntento = 0;
+  static bool estabaConectado = false;
+  bool conectado = WiFi.status() == WL_CONNECTED;
+  if (conectado != estabaConectado) {
+    estabaConectado = conectado;
+    if (conectado) Serial.printf("[WiFi] Conectado, IP %s\n", WiFi.localIP().toString().c_str());
+    else Serial.println("[WiFi] Desconectado");
+  }
+  if (!conectado && ahora - ultimoIntento >= 15000) {
+    ultimoIntento = ahora;
+    WiFi.disconnect();
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+  }
+}
+
+// ---------------------------------------------------------------------------
+void setup() {
+  // Relés en reposo lo antes posible
+  salidaEnReposo(PIN_RELE_SIRENA);
+#if RELE_AD_BIESTABLE
+  salidaEnReposo(PIN_RELE_AD_SET);
+  salidaEnReposo(PIN_RELE_AD_RESET);
+#else
+  salidaEnReposo(PIN_RELE_AD);
+#endif
+
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("\n=== Supervisor alarma PPA Codigus 4D ===");
+
+  for (auto &c : canales) pinMode(c.pin, ENTRADAS_PULLUP ? INPUT_PULLUP : INPUT);
+#if BAT_HABILITADA
+  analogSetPinAttenuation(PIN_BAT, ADC_11db);
+#endif
+
+  // Watchdog: si la tarea de muestreo (que maneja la sirena) no responde en 8 s, reinicia.
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  esp_task_wdt_config_t wdt = {.timeout_ms = 8000, .idle_core_mask = 0, .trigger_panic = true};
+  if (esp_task_wdt_reconfigure(&wdt) != ESP_OK) esp_task_wdt_init(&wdt);
+#else
+  esp_task_wdt_init(8, true);
+#endif
+
+  xTaskCreatePinnedToCore(tareaMuestreo, "muestreo", 3072, nullptr, 2, nullptr, 1);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+}
+
+void loop() {
+  static uint32_t ultimoReporte = 0;
+  static uint32_t noAntesDe = 0;
+  static uint32_t ultimoLog = 0;
+  uint32_t ahora = millis();
+
+  mantenerWiFi(ahora);
+  detectarCambios(ahora);
+  avanzarSecuencia(ahora);
+
+  bool toca = forzarReporte || ahora - ultimoReporte >= INTERVALO_REPORTE_MS;
+  if (inicializado && toca && (int32_t)(ahora - noAntesDe) >= 0 && WiFi.status() == WL_CONNECTED) {
+    forzarReporte = false;
+    if (enviarReporte()) {
+      ultimoReporte = millis();
+    } else {
+      forzarReporte = true;
+      noAntesDe = millis() + REINTENTO_MS;
+    }
+  }
+
+  if (ahora - ultimoLog >= 5000) {
+    ultimoLog = ahora;
+    static const char *nombres[] = {"apagado", "ENCENDIDO", "parpadeo"};
+    Serial.printf("[ESTADO] Z1:%s Z2:%s Z3:%s Z4:%s | armado:%d sirena:%d corte:%d | eventos en cola:%d\n",
+                  nombres[canales[C_Z1].estable], nombres[canales[C_Z2].estable],
+                  nombres[canales[C_Z3].estable], nombres[canales[C_Z4].estable],
+                  armadoRep, sirenaRep, !sirenaHabilitada, nCola);
+  }
+  delay(10);
+}
