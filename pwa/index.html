@@ -27,7 +27,7 @@
 
     <section id="bannerSirena" class="banner peligro" hidden>
       <strong>🚨 ¡SIRENA SONANDO!</strong>
-      <span id="bannerZonas"></span>
+      <span>Para ver qué zona fue: desarma y pulsa P en el teclado de la central.</span>
       <button id="btnSilenciar" class="primario">Silenciar sirena</button>
     </section>
 
@@ -56,9 +56,6 @@
         <div><dt>Batería</dt><dd id="bateria">—</dd></div>
       </dl>
     </section>
-
-    <h2>Zonas</h2>
-    <section id="zonas" class="zonas"></section>
 
     <h2>Eventos</h2>
     <section class="tarjeta">
@@ -127,22 +124,6 @@
         <button type="button" id="btnProbarAviso" class="izq">Guardar y probar</button>
         <button value="cancelar" formnovalidate>Cerrar</button>
         <button type="button" id="btnGuardarAvisos" class="primario">Guardar</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="dlgZona">
-    <form method="dialog" id="formZona">
-      <h3 id="zonaTitulo">Zona</h3>
-      <label>Nombre
-        <input type="text" id="zonaNombre" maxlength="60" required>
-      </label>
-      <label>Sensores (uno por línea)
-        <textarea id="zonaSensores" rows="5" maxlength="500" placeholder="Puerta principal (inalámbrico)&#10;PIR living (cableado)"></textarea>
-      </label>
-      <div class="acciones">
-        <button value="cancelar" formnovalidate>Cancelar</button>
-        <button value="guardar" class="primario">Guardar</button>
       </div>
     </form>
   </dialog>

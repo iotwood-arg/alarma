@@ -25,27 +25,21 @@
 // #define API_TOKEN  "token"
 
 // ---------- Entradas (señales de la central) ----------
-// Zonas 1..4 = LEDs de zona del panel frontal
-#define PIN_ZONA1   32
-#define PIN_ZONA2   33
-#define PIN_ZONA3   25
-#define PIN_ZONA4   26
+// Las zonas NO se leen: los LEDs de zona están multiplexados con el teclado.
+// (A futuro, un receptor de 433 MHz podría informar los sensores inalámbricos.)
 // Borne "LED" de la central (encendido = sistema armado)
 #define PIN_ARMADO  27
-// Borne "+SIR-" de la central (12 V = sirena activada por la central)
+// Borne "+SIR-" de la central (sirena activada por la central)
 #define PIN_SIRENA  14
 
 // Nivel lógico que lee el GPIO cuando la señal está ACTIVA.
-// Valores para el circuito de hardware/kicad/alarma_esp32.kicad_sch:
-//  - Zonas: 47k + BAT85 desde el pin del LED (medido: 4,5 V apagado, 0 V encendido) => LOW.
 //  - Armado: 10k en serie + 100k a GND + BAT85 desde el borne LED
 //    (medido: 3,3 V armada, 0 V desarmada) => HIGH.
-//  - Sirena: PC817 (colector al GPIO con pull-up externo 10k) => LOW.
-#define ZONAS_ACTIVO   LOW
+//  - Sirena: medido en el GPIO 14: 1 (HIGH) sonando, 0 (LOW) en reposo => HIGH.
+//    (Si se arma el PC817 con colector al GPIO y pull-up 10k, la lógica se invierte: LOW.)
 #define ARMADO_ACTIVO  HIGH
-#define SIRENA_ACTIVO  LOW
-// 0 = sin pull-up interno. Con las zonas tomadas por resistencia el pull-up
-// interno falsearía la lectura; la sirena ya tiene su pull-up externo de 10k.
+#define SIRENA_ACTIVO  HIGH
+// 0 = sin pull-up interno (las dos entradas tienen su propia resistencia externa).
 #define ENTRADAS_PULLUP 0
 
 // ---------- Salidas (relés) ----------
@@ -71,10 +65,9 @@
 #define BAT_R2   27000.0f
 
 // ---------- Tiempos (ms) ----------
-#define SUBVENTANA_MS          100    // agrupa 100 muestras de 1 ms (tolera LEDs multiplexados)
-// Una señal se toma como fija tras ESTABLE_MS sin cambios. Debe ser MAYOR que la
-// duración de cada fase del parpadeo de "zona armada" (mídelo; 1200 sirve hasta ~1,1 s).
-// Aperturas más cortas que esto no se registran.
+#define SUBVENTANA_MS          100    // agrupa 100 muestras de 1 ms
+// Una señal se toma como fija tras ESTABLE_MS sin cambios. Así se ignoran los
+// beeps de arme/desarme por la sirena (se ven como parpadeo, no como disparo).
 #define ESTABLE_MS             1200
 #define VENTANA_PARPADEO_MS    4500   // 4 cambios dentro de esta ventana = parpadeo
 #define SIRENA_MIN_MS          3000   // sirena encendida fija este tiempo = disparo
@@ -83,3 +76,8 @@
 #define INTERVALO_REPORTE_MS   10000  // reporte periódico (y lectura de comandos)
 #define REINTENTO_MS           5000   // reintento si falla un reporte
 #define ARRANQUE_MS            4000   // espera inicial para estabilizar lecturas
+
+// ---------- Diagnóstico ----------
+// 1 = cada 5 s muestra en el monitor serie la señal cruda de cada entrada
+// (últimos 3 s, un carácter cada 100 ms). Ver alarma_esp32.ino, imprimirCrudo().
+#define DIAGNOSTICO_ENTRADAS 1

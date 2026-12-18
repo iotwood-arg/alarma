@@ -12,15 +12,14 @@
  *     (Ejecutar como: yo; Quién tiene acceso: cualquier usuario).
  *
  * Acciones (parámetro "accion", siempre con "token"):
- *  - estado   (PWA)   : devuelve estado, comandos, zonas y últimos eventos.
+ *  - estado   (PWA)   : devuelve estado, comandos y últimos eventos.
  *  - reporte  (ESP32) : datos=<JSON> con el estado; responde los comandos.
  *  - sirena   (PWA)   : valor=1 habilita / 0 corta la sirena.
  *  - armar    (PWA)   : valor="armar" | "desarmar".
- *  - zona     (PWA)   : zona=1..4, nombre, sensores.
  *  - avisos, avisos_guardar, detectar_chat, probar_aviso (PWA): configuración de avisos.
  */
 
-const HOJA = { ESTADO: 'Estado', COMANDOS: 'Comandos', ZONAS: 'Zonas', EVENTOS: 'Eventos' };
+const HOJA = { ESTADO: 'Estado', COMANDOS: 'Comandos', EVENTOS: 'Eventos' };
 const MAX_EVENTOS = 500;
 const EVENTOS_A_DEVOLVER = 30;
 const SOLICITUD_VENCE_MS = 2 * 60 * 1000;   // una orden de arme vence a los 2 minutos
@@ -33,7 +32,6 @@ const TIPOS_CON_AVISO = ['disparo', 'falla_armar', 'falla_desarmar'];
 function configurarPlanilla() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   crearKV_(ss, HOJA.ESTADO, [
-    ['zona1', 0], ['zona2', 0], ['zona3', 0], ['zona4', 0],
     ['armado', 0], ['sirena', 0], ['corte_sirena', 0],
     ['ultimo_contacto', ''], ['rssi', ''], ['bateria_v', ''], ['uptime_s', ''],
   ]);
@@ -41,17 +39,9 @@ function configurarPlanilla() {
     ['sirena_habilitada', 1], ['armar_solicitud', ''], ['solicitud_id', ''], ['ultimo_resultado', ''],
   ]);
 
-  const z = ss.getSheetByName(HOJA.ZONAS) || ss.insertSheet(HOJA.ZONAS);
-  if (z.getLastRow() === 0) {
-    z.getRange(1, 1, 5, 3).setValues([
-      ['zona', 'nombre', 'sensores'],
-      [1, 'Zona 1', ''], [2, 'Zona 2', ''], [3, 'Zona 3', ''], [4, 'Zona 4', ''],
-    ]);
-    z.setFrozenRows(1);
-  }
-
   const ev = ss.getSheetByName(HOJA.EVENTOS) || ss.insertSheet(HOJA.EVENTOS);
   if (ev.getLastRow() === 0) {
+    // La columna "zonas" queda vacía (reservada para un futuro receptor de 433 MHz).
     ev.getRange(1, 1, 1, 4).setValues([['fecha', 'tipo', 'zonas', 'detalle']]);
     ev.setFrozenRows(1);
   }
@@ -101,7 +91,6 @@ function manejar_(p) {
       case 'reporte': return json_(conBloqueo_(() => reporte_(p)));
       case 'sirena': return json_(conBloqueo_(() => cmdSirena_(p)));
       case 'armar': return json_(conBloqueo_(() => cmdArmar_(p)));
-      case 'zona': return json_(conBloqueo_(() => cmdZona_(p)));
       case 'avisos': return json_(leerAvisos_());
       case 'avisos_guardar': return json_(conBloqueo_(() => guardarAvisos_(p)));
       case 'detectar_chat': return json_(detectarChat_(p));
@@ -126,7 +115,6 @@ function reporte_(p) {
     bateria_v: d.bat != null ? d.bat : '',
     uptime_s: d.up != null ? d.up : '',
   };
-  if (Array.isArray(d.z)) d.z.forEach((v, i) => { cambios['zona' + (i + 1)] = Number(v) || 0; });
   if ('armado' in d) cambios.armado = d.armado ? 1 : 0;
   if ('sirena' in d) cambios.sirena = d.sirena ? 1 : 0;
   if ('corte' in d) cambios.corte_sirena = d.corte ? 1 : 0;
@@ -135,23 +123,22 @@ function reporte_(p) {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('OFFLINE_AVISADO')) {
     props.deleteProperty('OFFLINE_AVISADO');
-    registrarEvento_('conexion', [], 'ESP32 reconectado', ahora);
+    registrarEvento_('conexion', 'ESP32 reconectado', ahora);
     avisar_('✅ El ESP32 de la alarma volvió a conectarse.');
   }
 
-  const zonas = leerZonas_();
   (d.ev || []).forEach(ev => {
-    registrarEvento_(ev.t, ev.z || [], ev.d || '', ahora);
-    if (TIPOS_CON_AVISO.indexOf(ev.t) >= 0) avisar_(textoAviso_(ev, zonas));
+    registrarEvento_(ev.t, ev.d || '', ahora);
+    if (TIPOS_CON_AVISO.indexOf(ev.t) >= 0) avisar_(textoAviso_(ev));
   });
 
   let cmd = leerKV_(HOJA.COMANDOS);
   if (d.ack && String(d.ack) === String(cmd.solicitud_id)) {
-    registrarEvento_('comando', [], (cmd.armar_solicitud || '?') + ' → ' + (d.res || ''), ahora);
+    registrarEvento_('comando', (cmd.armar_solicitud || '?') + ' → ' + (d.res || ''), ahora);
     escribirKV_(HOJA.COMANDOS, { armar_solicitud: '', ultimo_resultado: d.res || '' });
     cmd = leerKV_(HOJA.COMANDOS);
   } else if (cmd.armar_solicitud && Date.now() - Number(cmd.solicitud_id) > SOLICITUD_VENCE_MS) {
-    registrarEvento_('comando', [], cmd.armar_solicitud + ' → vencida (el ESP32 no la ejecutó a tiempo)', ahora);
+    registrarEvento_('comando', cmd.armar_solicitud + ' → vencida (el ESP32 no la ejecutó a tiempo)', ahora);
     escribirKV_(HOJA.COMANDOS, { armar_solicitud: '', ultimo_resultado: 'vencida' });
     cmd = leerKV_(HOJA.COMANDOS);
   }
@@ -169,7 +156,7 @@ function reporte_(p) {
 function cmdSirena_(p) {
   const v = Number(p.valor) === 0 ? 0 : 1;
   escribirKV_(HOJA.COMANDOS, { sirena_habilitada: v });
-  registrarEvento_('app', [], v ? 'Sirena habilitada desde la app' : 'Sirena CORTADA desde la app', new Date());
+  registrarEvento_('app', v ? 'Sirena habilitada desde la app' : 'Sirena CORTADA desde la app', new Date());
   return Object.assign({ ok: true }, leerTodo_());
 }
 
@@ -181,17 +168,7 @@ function cmdArmar_(p) {
     solicitud_id: String(Date.now()),
     ultimo_resultado: 'pendiente',
   });
-  registrarEvento_('app', [], 'Solicitud desde la app: ' + v, new Date());
-  return Object.assign({ ok: true }, leerTodo_());
-}
-
-function cmdZona_(p) {
-  const n = Number(p.zona);
-  if (!(n >= 1 && n <= 4)) return { ok: false, error: 'zona invalida' };
-  const h = hoja_(HOJA.ZONAS);
-  const nombre = String(p.nombre || ('Zona ' + n)).slice(0, 60);
-  const sensores = String(p.sensores || '').slice(0, 500);
-  h.getRange(n + 1, 1, 1, 3).setValues([[n, nombre, sensores]]);
+  registrarEvento_('app', 'Solicitud desde la app: ' + v, new Date());
   return Object.assign({ ok: true }, leerTodo_());
 }
 
@@ -204,7 +181,7 @@ function revisarConexion() {
   const props = PropertiesService.getScriptProperties();
   if (ultimo && Date.now() - ultimo > OFFLINE_MS && !props.getProperty('OFFLINE_AVISADO')) {
     props.setProperty('OFFLINE_AVISADO', '1');
-    registrarEvento_('conexion', [], 'ESP32 sin conexión', new Date());
+    registrarEvento_('conexion', 'ESP32 sin conexión', new Date());
     avisar_('⚠️ El ESP32 de la alarma no reporta desde ' +
       Utilities.formatDate(new Date(ultimo), Session.getScriptTimeZone(), 'dd/MM HH:mm') +
       '. Puede haber un corte de WiFi o de energía.');
@@ -214,17 +191,13 @@ function revisarConexion() {
 // ============================================================================
 //  Avisos (Telegram y/o email)
 // ============================================================================
-function textoAviso_(ev, zonas) {
-  const lista = (ev.z || []).map(n => {
-    const z = zonas.find(x => Number(x.zona) === Number(n)) || { nombre: 'Zona ' + n, sensores: '' };
-    return '• Zona ' + n + ' – ' + z.nombre + (z.sensores ? ' (' + z.sensores.replace(/\n/g, ', ') + ')' : '');
-  }).join('\n');
+function textoAviso_(ev) {
   const det = ev.d ? '\n' + ev.d : '';
   switch (ev.t) {
     case 'disparo':
-      return '🚨 ALARMA DISPARADA\n' + (lista || 'Zona no identificada') + det;
+      return '🚨 ALARMA DISPARADA' + det;
     case 'falla_armar':
-      return '⚠️ No se pudo armar la alarma.' + (lista ? '\nZonas abiertas:\n' + lista : '') + det;
+      return '⚠️ No se pudo armar la alarma.' + det;
     case 'falla_desarmar':
       return '⚠️ No se pudo desarmar la alarma desde la app.' + det;
     default:
@@ -312,7 +285,7 @@ function guardarAvisos_(p) {
     if (email && !RE_EMAIL.test(email)) return { ok: false, error: 'El email no es válido' };
     if (email) props.setProperty('EMAIL_AVISOS', email); else props.deleteProperty('EMAIL_AVISOS');
   }
-  registrarEvento_('app', [], 'Configuración de avisos actualizada', new Date());
+  registrarEvento_('app', 'Configuración de avisos actualizada', new Date());
   return leerAvisos_();
 }
 
@@ -343,7 +316,6 @@ function leerTodo_() {
     ahora: new Date(),
     estado: leerKV_(HOJA.ESTADO),
     comandos: leerKV_(HOJA.COMANDOS),
-    zonas: leerZonas_(),
     eventos: leerEventos_(EVENTOS_A_DEVOLVER),
   };
 }
@@ -387,15 +359,6 @@ function escribirKV_(nombre, cambios) {
   Object.keys(cambios).filter(k => !vistos[k]).forEach(k => h.appendRow([k, cambios[k]]));
 }
 
-function leerZonas_() {
-  const h = hoja_(HOJA.ZONAS);
-  const n = h.getLastRow();
-  if (n < 2) return [];
-  return h.getRange(2, 1, n - 1, 3).getValues()
-    .filter(f => f[0] !== '')
-    .map(([zona, nombre, sensores]) => ({ zona: Number(zona), nombre: String(nombre), sensores: String(sensores) }));
-}
-
 function leerEventos_(cuantos) {
   const h = hoja_(HOJA.EVENTOS);
   const n = h.getLastRow();
@@ -403,13 +366,13 @@ function leerEventos_(cuantos) {
   const desde = Math.max(2, n - cuantos + 1);
   return h.getRange(desde, 1, n - desde + 1, 4).getValues()
     .reverse()
-    .map(([fecha, tipo, zonas, detalle]) => ({ fecha, tipo, zonas: String(zonas), detalle: String(detalle) }));
+    .map(([fecha, tipo, , detalle]) => ({ fecha, tipo, detalle: String(detalle) }));
 }
 
-function registrarEvento_(tipo, zonas, detalle, fecha) {
+function registrarEvento_(tipo, detalle, fecha) {
   const h = hoja_(HOJA.EVENTOS);
-  // Zonas separadas por espacio: "2,3" se interpretaría como el número 2,3 en planillas en español.
-  h.appendRow([fecha || new Date(), String(tipo || ''), (zonas || []).join(' '), String(detalle || '')]);
+  // La 3ª columna ("zonas") queda vacía: se mantiene para no desalinear planillas existentes.
+  h.appendRow([fecha || new Date(), String(tipo || ''), '', String(detalle || '')]);
   const sobran = h.getLastRow() - 1 - MAX_EVENTOS;
   if (sobran > 0) h.deleteRows(2, sobran);
 }

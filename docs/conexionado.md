@@ -8,10 +8,6 @@
 
 | ESP32 | Función | Se conecta a | Interfaz |
 |---|---|---|---|
-| GPIO 32 | Zona 1 | LED de zona 1 (panel frontal) | ver §3 |
-| GPIO 33 | Zona 2 | LED de zona 2 | ver §3 |
-| GPIO 25 | Zona 3 | LED de zona 3 | ver §3 |
-| GPIO 26 | Zona 4 | LED de zona 4 | ver §3 |
 | GPIO 27 | Armado | Borne **LED** (+) / **COM** (–) | 10k + 100k a GND (§4) |
 | GPIO 14 | Sirena | Borne **+SIR** / **SIR–** | PC817 (§5) |
 | GPIO 34 | Batería (opcional) | +12 V | divisor 100k/27k |
@@ -21,6 +17,8 @@
 | GPIO 0 | Botón BOOT de la placa: 5 s apretado abre el portal de configuración | — | — |
 | VIN / 5V | Alimentación | salida del step-down 12→5 V | §2 |
 | GND | Masa | borne **–** de 12 V de la central | — |
+
+Los GPIO 32, 33, 25 y 26 quedan libres (antes eran las zonas, ver §3); uno puede servir para un futuro receptor de 433 MHz.
 
 No uses los GPIO 0, 2, 12 y 15 (definen el modo de arranque) ni del 6 al 11 (están conectados a la memoria flash).
 
@@ -35,43 +33,17 @@ Central  –   ─────────────────────�
 - Alimentado desde la central, el ESP32 sigue funcionando con la batería cuando se corta la luz.
 - Consumo aproximado: ESP32 ~80 mA (con picos de 250 mA al transmitir por WiFi) + ~70 mA por cada relé activado. La batería de 7 Ah de la central lo soporta sin problema, pero conviene tenerlo en cuenta en un corte de luz largo.
 
-## 3. LEDs de zona (estado de las zonas)
+## 3. Zonas: no se leen
 
-Según el manual (sección 5), cada LED de zona indica:
-- **Apagado:** zona cerrada.
-- **Encendido:** zona abierta o con movimiento.
-- **Parpadeando:** sistema armado.
+Los LEDs de zona están en la placa del teclado, que va aparte de la placa de la central y se comanda con solo 8 líneas para 10 LEDs y todas las teclas. Es decir, **LEDs y teclado están multiplexados**: cada patita cambia de tensión todo el tiempo según el barrido, y el ESP32 no puede leer de ahí si un LED está prendido.
 
-Como los sensores inalámbricos llegan por RF a la central, estos LEDs son la única forma de ver el estado de **todas** las zonas.
+Por eso el ESP32 solo informa:
+- **Armada / desarmada**, desde el borne LED (§4).
+- **Disparo**, desde la salida de sirena (§5).
 
-### 3.1 Valores medidos en esta central
-Medido en el pin de cada LED, respecto al borne **–**:
+Para saber qué zona disparó, desarma y pulsa **P** en el teclado: se encienden los LEDs de las zonas violadas (manual, sección 4.2).
 
-| LED de zona | Tensión | Lo que lee el ESP32 |
-|---|---|---|
-| Apagado | 4,5 V | HIGH |
-| Encendido | 0 V | LOW (activo) |
-
-Ajuste en `config.h`: `ZONAS_ACTIVO LOW`.
-
-**Con la central armada los LEDs titilan, y siguen titilando igual cuando se dispara.** Por eso, a partir de los LEDs:
-- Con la central desarmada se ve qué zona está abierta.
-- Con la central armada **no** se ve qué zona se abrió ni cuál disparó. El disparo se detecta por la salida de sirena (§5).
-- Para saber qué zona fue, desarma y pulsa **P** en el teclado: se encienden los LEDs de las zonas violadas (manual, sección 4.2).
-
-### 3.2 Conexión: resistencia de 47k + diodo BAT85
-El ESP32 comparte la masa con la central (se alimenta de ella), así que la señal se toma directamente, sin optoacoplador:
-```
-Punto del LED ──[47k]──┬──► GPIO zona (32, 33, 25, 26)
-                       │
-                     BAT85 (ánodo en la señal, cátodo a +3,3 V)
-                       │
-                     +3,3 V
-```
-- La resistencia de 47k toma muy poca corriente: el LED del panel no cambia de brillo.
-- El BAT85 recorta la tensión a ~3,5 V, así que los 4,5 V del LED no dañan el GPIO.
-- **Sin pull-up interno:** `ENTRADAS_PULLUP 0`. Con el pull-up, la lectura quedaría a medio camino y sería ambigua.
-- Suelda un cable fino al punto elegido, con un poco de termocontraíble. No hace falta cortar pistas.
+A futuro, un **receptor de 433 MHz** (por ejemplo RXB6) conectado al ESP32 permitiría saber qué sensor inalámbrico se activó.
 
 ## 4. Estado de armado: borne LED
 
@@ -98,7 +70,8 @@ SIR– ─────────┴──► PC817 pata 2
                    PC817 pata 4 ──► GPIO 14 (pull-up 10k a 3,3 V)
                    PC817 pata 3 ──► GND ESP32
 ```
-- Medido en esta central: **+SIR** sube a 13,9 V (tensión de batería) cuando se dispara. Por el LED del PC817 pasan unos 6 mA. Ajuste: `SIRENA_ACTIVO LOW`.
+- Medido en esta central: **+SIR** sube a 13,9 V (tensión de batería) cuando se dispara. Por el LED del PC817 pasan unos 6 mA.
+- Medido en el GPIO 14 de esta instalación: **1 (HIGH) cuando suena y 0 en reposo**. Ajuste: `SIRENA_ACTIVO HIGH`. (Con el PC817 armado exactamente como el dibujo, colector al GPIO con pull-up, la lógica sería la inversa: `LOW`. Mide siempre el pin y ajusta según lo medido.)
 - Toma la señal **directamente de los bornes de la central**, antes del relé de sirena, para detectar el disparo aunque la sirena esté cortada. El relé copia esta misma señal.
 - El firmware solo considera "sirena sonando" una señal continua de más de 3 s (`SIRENA_MIN_MS`). Así ignora los beeps de arme y desarme (índice 13 de la programación).
 
@@ -179,9 +152,9 @@ Los módulos de 5 V con optoacoplador funcionan con la señal de 3,3 V del ESP32
 - ESP32-WROOM-32 DevKit
 - Módulo de relé de 2 canales 5 V (o 1 común + 1 biestable)
 - 1 × PC817 (detección de sirena)
-- 5 × BAT85 (zonas y armado)
+- 1 × BAT85 (armado)
 - 1 × 1N4148
-- Resistencias: 4 × 47k, 2 × 10k, 100k, 2k2 y, para la batería (opcional), otra de 100k + 27k
+- Resistencias: 2 × 10k, 100k, 2k2 y, para la batería (opcional), otra de 100k + 27k
 - Capacitor de 100 nF (solo para la batería)
 - Step-down MP1584 o LM2596
 - Placa perforada, borneras y cable

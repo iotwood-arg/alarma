@@ -167,6 +167,11 @@ void abrirPortal(bool sinLimite, const char *motivo) {
   }
   Serial.printf("[PORTAL] Abriendo red \"%s\" (%s). Entra a http://192.168.4.1\n", AP_SSID, motivo);
   WiFi.mode(WIFI_AP_STA);
+  // Mientras el portal está abierto no se reintenta conectar a la red guardada:
+  // cada intento recorre todos los canales y la red del portal se vuelve
+  // inestable (el celular no logra conectarse o se cae).
+  WiFi.setAutoReconnect(false);
+  if (WiFi.status() != WL_CONNECTED) WiFi.disconnect();
   WiFi.softAP(AP_SSID, AP_PASS);
   delay(100);
   dnsPortal.start(53, "*", WiFi.softAPIP());
@@ -198,12 +203,19 @@ void cerrarPortal() {
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
   portalAbierto = false;
+  WiFi.setAutoReconnect(true);
+  if (WiFi.status() != WL_CONNECTED) conectarWiFi();  // retoma los reintentos
 }
 
-void atenderPortal(uint32_t ahora) {
+void atenderPortal() {
   if (!portalAbierto) return;
   dnsPortal.processNextRequest();
   servidorPortal.handleClient();
+  // millis() se lee recién AQUÍ: abrirPortal() (que escanea redes durante 2-4 s)
+  // y las páginas guardan portalUltimaActividad = millis(), que puede ser
+  // POSTERIOR al "ahora" tomado al inicio del loop. Con un "ahora" viejo la resta
+  // daba negativa -> en uint32_t un número enorme -> el portal se cerraba enseguida.
+  uint32_t ahora = millis();
   // Con un celular conectado al portal, siempre le queda al menos 1 minuto.
   // (Aritmética sin signo: las restas "ahora - x" funcionan aunque millis() sea chico.)
   if (WiFi.softAPgetStationNum() > 0 && ahora - portalUltimaActividad > PORTAL_TIMEOUT_MS - 60000) {

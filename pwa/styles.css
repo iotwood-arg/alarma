@@ -118,22 +118,6 @@ button.enlace { background: none; color: var(--armada); padding: 4px 0; }
 .datos dt { font-size: .75rem; color: var(--sub); }
 .datos dd { margin: 2px 0 0; font-weight: 600; }
 
-.zonas { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-.zonas .tarjeta + .tarjeta { margin-top: 0; }
-.zona { border-left: 6px solid var(--sub); }
-.zona.ok { border-left-color: var(--ok); }
-.zona.mal { border-left-color: var(--mal); }
-.zona.armada { border-left-color: var(--armada); }
-.zona-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.zona-cab h3 { margin: 0; font-size: 1.05rem; }
-.pill { font-size: .8rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
-.pill.ok { background: rgba(34, 197, 94, .15); color: var(--ok); }
-.pill.mal { background: rgba(239, 68, 68, .15); color: var(--mal); }
-.pill.armada { background: rgba(59, 130, 246, .15); color: var(--armada); }
-.sensores { margin: 10px 0 6px; padding-left: 18px; }
-.sensores li { margin: 2px 0; }
-.sensores li.sub { list-style: none; margin-left: -18px; }
-
 .eventos { list-style: none; margin: 0; padding: 0; }
 .eventos li { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--borde); font-size: .92rem; }
 .eventos li:last-child { border-bottom: 0; }

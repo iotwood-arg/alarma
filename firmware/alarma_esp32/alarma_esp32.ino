@@ -1,7 +1,8 @@
 // ============================================================================
 //  Supervisor ESP32 para la central de alarma PPA Codigus 4D
 //
-//  - Lee los LEDs de zona, el borne LED (armado) y el borne +SIR- (sirena).
+//  - Lee el borne LED (armado) y el borne +SIR- (sirena). Las zonas no se leen:
+//    los LEDs de zona están multiplexados con el teclado.
 //  - Reporta el estado a Google Sheets a través de un Apps Script (Web App).
 //  - Recibe comandos: habilitar/cortar sirena y armar/desarmar (entrada A/D).
 //
@@ -56,6 +57,10 @@
 #ifndef PORTAL_SIN_WIFI_MS
 #define PORTAL_SIN_WIFI_MS 300000   // abre el portal tras 5 min sin poder conectarse
 #endif
+#ifndef DIAGNOSTICO_ENTRADAS
+#define DIAGNOSTICO_ENTRADAS 0      // 1 = muestra la señal cruda de las entradas cada 5 s
+#endif
+static_assert(SUBVENTANA_MS <= 255, "SUBVENTANA_MS debe ser <= 255 (contador de 8 bits)");
 
 // Ajustes guardados en la memoria interna (NVS)
 // (las funciones cargarAjustes/guardarAjustes están más abajo: el IDE de Arduino
@@ -76,11 +81,11 @@ struct Ajustes {
 // ---------------------------------------------------------------------------
 //  Lectura de señales: muestreo cada 1 ms en una tarea propia.
 //  Cada 100 ms (subventana) se anota si la señal estuvo activa al menos una
-//  vez (esto tolera LEDs multiplexados). Luego, por bordes (cambios):
+//  vez. Luego, por bordes (cambios):
 //    - sin bordes durante ESTABLE_MS           -> APAGADO o ENCENDIDO
-//    - 4 bordes dentro de VENTANA_PARPADEO_MS  -> PARPADEO (zona armada)
+//    - 4 bordes dentro de VENTANA_PARPADEO_MS  -> PARPADEO
 //    - otro caso                               -> se mantiene el estado anterior
-//  Así un parpadeo lento (hasta ~1,4 s por fase) no se confunde con "abierta".
+//  Así los beeps de arme/desarme por la sirena (PARPADEO) no cuentan como disparo.
 // ---------------------------------------------------------------------------
 enum Nivel : uint8_t { APAGADO = 0, ENCENDIDO = 1, PARPADEO = 2 };
 
@@ -94,15 +99,15 @@ struct Canal {
   uint8_t nBordes;        // cuántos bordes hay registrados (máx. 4)
   uint32_t ultimoBorde;
   volatile uint8_t estable;
+  // Diagnóstico: cuántas muestras de 1 ms estuvieron activas en cada subventana
+  uint8_t cuentaSub;
+  char crudo[30];         // anillo con las últimas 30 subventanas (3 s)
+  uint8_t iCrudo;
 };
 
-enum { C_Z1 = 0, C_Z2, C_Z3, C_Z4, C_ARMADO, C_SIRENA, N_CANALES };
+enum { C_ARMADO = 0, C_SIRENA, N_CANALES };
 
 Canal canales[N_CANALES] = {
-  {PIN_ZONA1, ZONAS_ACTIVO},
-  {PIN_ZONA2, ZONAS_ACTIVO},
-  {PIN_ZONA3, ZONAS_ACTIVO},
-  {PIN_ZONA4, ZONAS_ACTIVO},
   {PIN_ARMADO, ARMADO_ACTIVO},
   {PIN_SIRENA, SIRENA_ACTIVO},
 };
@@ -110,6 +115,11 @@ Canal canales[N_CANALES] = {
 static void procesarSubventana(Canal &c, uint32_t ahora) {
   uint8_t v = c.vistoEnSub ? 1 : 0;
   c.vistoEnSub = false;
+  // '.' nunca activa, '-' menos de la mitad, '+' más de la mitad, '#' siempre activa
+  uint8_t n = c.cuentaSub;
+  c.cuentaSub = 0;
+  c.crudo[c.iCrudo] = n == 0 ? '.' : n >= SUBVENTANA_MS ? '#' : n * 2 < SUBVENTANA_MS ? '-' : '+';
+  c.iCrudo = (c.iCrudo + 1) % sizeof(c.crudo);
   if (v != c.valor) {
     c.valor = v;
     c.bordes[c.iBorde] = ahora;
@@ -160,7 +170,10 @@ void tareaMuestreo(void *) {
   uint16_t ms = 0;
   for (;;) {
     for (auto &c : canales) {
-      if (digitalRead(c.pin) == c.activo) c.vistoEnSub = true;
+      if (digitalRead(c.pin) == c.activo) {
+        c.vistoEnSub = true;
+        c.cuentaSub++;
+      }
     }
     if (++ms >= SUBVENTANA_MS) {
       ms = 0;
@@ -196,7 +209,6 @@ void setAD(bool cerrado) {
 // ---------------------------------------------------------------------------
 struct Evento {
   char tipo[16];
-  uint8_t zonas;  // bit 0 = zona 1 ... bit 3 = zona 4
   char detalle[80];
 };
 
@@ -204,19 +216,17 @@ static const uint8_t MAX_EVENTOS = 12;
 Evento cola[MAX_EVENTOS];
 uint8_t nCola = 0;
 
-void encolar(const char *tipo, uint8_t zonas = 0, const char *detalle = "") {
+void encolar(const char *tipo, const char *detalle = "") {
   if (nCola == MAX_EVENTOS) {  // descarta el más viejo
     memmove(cola, cola + 1, sizeof(Evento) * (MAX_EVENTOS - 1));
     nCola--;
   }
   Evento &e = cola[nCola++];
   strlcpy(e.tipo, tipo, sizeof(e.tipo));
-  e.zonas = zonas;
   strlcpy(e.detalle, detalle, sizeof(e.detalle));
-  Serial.printf("[EVENTO] %s zonas=0x%X %s\n", tipo, zonas, detalle);
+  Serial.printf("[EVENTO] %s %s\n", tipo, detalle);
 }
 
-uint8_t zonasRep[4] = {0, 0, 0, 0};
 bool armadoRep = false;
 bool sirenaRep = false;
 bool sirenaSenal = false;
@@ -226,35 +236,14 @@ bool forzarReporte = true;
 
 bool armadoActual() { return canales[C_ARMADO].estable != APAGADO; }
 
-uint8_t zonasAbiertasMask() {
-  uint8_t m = 0;
-  for (int i = 0; i < 4; i++)
-    if (canales[C_Z1 + i].estable == ENCENDIDO) m |= (1 << i);
-  return m;
-}
-
 void detectarCambios(uint32_t ahora) {
   if (!inicializado) {
     if (ahora < ARRANQUE_MS) return;
-    for (int i = 0; i < 4; i++) zonasRep[i] = canales[C_Z1 + i].estable;
     armadoRep = armadoActual();
     inicializado = true;
-    encolar("inicio", 0, "ESP32 iniciado");
+    encolar("inicio", "ESP32 iniciado");
     forzarReporte = true;
     return;
-  }
-
-  // Zonas
-  for (int i = 0; i < 4; i++) {
-    uint8_t n = canales[C_Z1 + i].estable;
-    if (n == zonasRep[i]) continue;
-    if (n == ENCENDIDO) {
-      encolar("zona_abierta", 1 << i);
-    } else if (zonasRep[i] == ENCENDIDO) {
-      encolar("zona_cerrada", 1 << i);
-    }
-    zonasRep[i] = n;
-    forzarReporte = true;
   }
 
   // Armado
@@ -273,10 +262,8 @@ void detectarCambios(uint32_t ahora) {
   if (sonando != sirenaRep) {
     sirenaRep = sonando;
     if (sonando) {
-      // Medido en la central: durante el disparo los LEDs de zona siguen titilando
-      // igual que armada, así que no se sabe qué zona fue. No se informa ninguna
-      // para no culpar, por ejemplo, a la puerta que se abrió antes de armar.
-      encolar("disparo", 0, sirenaHabilitada
+      // No se sabe qué zona fue: la central lo muestra en el teclado (tecla P).
+      encolar("disparo", sirenaHabilitada
                                 ? "Para ver la zona: desarma y pulsa P en el teclado"
                                 : "Sirena cortada. Para ver la zona: desarma y pulsa P en el teclado");
     } else {
@@ -332,10 +319,10 @@ void avanzarSecuencia(uint32_t ahora) {
     } else if (ahora - pasoDesde >= VERIFICACION_MS) {
       if (objetivoArmar) {
         setAD(false);  // vuelve a reposo (abrir con la central desarmada no hace nada)
-        encolar("falla_armar", zonasAbiertasMask(), "la central no armo (zonas abiertas?)");
+        encolar("falla_armar", "la central no armo (zona abierta?)");
         finalizarSolicitud(solicitudEnCurso, "falla_armar");
       } else {
-        encolar("falla_desarmar", 0, "la central no desarmo");
+        encolar("falla_desarmar", "la central no desarmo");
         finalizarSolicitud(solicitudEnCurso, "falla_desarmar");
       }
       paso = INACTIVA;
@@ -421,8 +408,6 @@ bool enviarReporte() {
     return false;
   }
   DOC_JSON(doc);
-  JsonArray z = doc["z"].to<JsonArray>();
-  for (int i = 0; i < 4; i++) z.add(zonasRep[i]);
   doc["armado"] = armadoRep ? 1 : 0;
   doc["sirena"] = sirenaRep ? 1 : 0;
   doc["corte"] = sirenaHabilitada ? 0 : 1;
@@ -438,9 +423,6 @@ bool enviarReporte() {
   for (uint8_t i = 0; i < nCola; i++) {
     JsonObject o = NUEVO_OBJETO(ev);
     o["t"] = cola[i].tipo;
-    JsonArray zz = o["z"].to<JsonArray>();
-    for (int b = 0; b < 4; b++)
-      if (cola[i].zonas & (1 << b)) zz.add(b + 1);
     if (cola[i].detalle[0]) o["d"] = cola[i].detalle;
   }
   uint8_t enviados = nCola;
@@ -533,9 +515,10 @@ void mantenerWiFi(uint32_t ahora) {
     abrirPortal(false, "no se pudo conectar al WiFi");
   }
 
-  // Reintentos. Con alguien conectado al portal no se reintenta: el escaneo
-  // de canales del ESP32 cortaría la conexión del celular.
-  if (portalClientes() == 0 && ahora - ultimoIntentoWiFi >= 15000) conectarWiFi();
+  // Reintentos. Con el portal abierto no se reintenta: el escaneo de canales
+  // del ESP32 vuelve inestable la red del portal y corta al celular. Al guardar
+  // en el portal se intenta una vez, y al cerrarse el portal se retoma.
+  if (!portalActivo() && ahora - ultimoIntentoWiFi >= 15000) conectarWiFi();
 }
 
 void revisarBotonConfig(uint32_t ahora) {
@@ -550,6 +533,24 @@ void revisarBotonConfig(uint32_t ahora) {
   } else {
     apretadoDesde = 0;
     disparado = false;
+  }
+}
+
+// Diagnóstico: señal cruda de cada entrada en los últimos 3 s (de la más vieja a
+// la más nueva), un carácter por subventana de 100 ms según el tiempo ACTIVA:
+//   '.' nunca   '-' menos de la mitad   '+' más de la mitad   '#' todo el tiempo
+void imprimirCrudo() {
+  static const char *nombres[N_CANALES] = {"ARM", "SIR"};
+  for (int k = 0; k < N_CANALES; k++) {
+    const Canal &c = canales[k];
+    char s[sizeof(c.crudo) + 1];
+    uint8_t i0 = c.iCrudo;
+    for (size_t j = 0; j < sizeof(c.crudo); j++) {
+      char ch = c.crudo[(i0 + j) % sizeof(c.crudo)];
+      s[j] = ch ? ch : ' ';
+    }
+    s[sizeof(c.crudo)] = 0;
+    Serial.printf("[CRUDO] %-3s pin %2d lee %d |%s|\n", nombres[k], c.pin, digitalRead(c.pin), s);
   }
 }
 
@@ -601,7 +602,7 @@ void loop() {
 
   revisarBotonConfig(ahora);
   mantenerWiFi(ahora);
-  atenderPortal(ahora);
+  atenderPortal();
   detectarCambios(ahora);
   avanzarSecuencia(ahora);
 
@@ -619,10 +620,12 @@ void loop() {
   if (ahora - ultimoLog >= 5000) {
     ultimoLog = ahora;
     static const char *nombres[] = {"apagado", "ENCENDIDO", "parpadeo"};
-    Serial.printf("[ESTADO] Z1:%s Z2:%s Z3:%s Z4:%s | armado:%d sirena:%d corte:%d | eventos en cola:%d\n",
-                  nombres[canales[C_Z1].estable], nombres[canales[C_Z2].estable],
-                  nombres[canales[C_Z3].estable], nombres[canales[C_Z4].estable],
+    Serial.printf("[ESTADO] borne LED:%s +SIR:%s | armado:%d sirena:%d corte:%d | eventos en cola:%d\n",
+                  nombres[canales[C_ARMADO].estable], nombres[canales[C_SIRENA].estable],
                   armadoRep, sirenaRep, !sirenaHabilitada, nCola);
+#if DIAGNOSTICO_ENTRADAS
+    imprimirCrudo();
+#endif
   }
   delay(10);
 }

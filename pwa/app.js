@@ -4,15 +4,9 @@ const LS = { url: 'alarma.url', token: 'alarma.token', ultimoDisparo: 'alarma.ul
 const REFRESCO_MS = 5000;
 const OFFLINE_S = 45;      // sin reporte del ESP32 por más de esto = sin conexión
 
-const ESTADO_ZONA = {
-  0: { texto: 'Cerrada', clase: 'ok' },
-  1: { texto: 'Abierta', clase: 'mal' },
-  2: { texto: 'Armada', clase: 'armada' },
-};
-
 const TIPOS = {
   inicio: '🔌 ESP32 iniciado',
-  zona_abierta: '🚪 Zona abierta',
+  zona_abierta: '🚪 Zona abierta',     // solo en eventos viejos (las zonas ya no se leen)
   zona_cerrada: '✔️ Zona cerrada',
   armado: '🔒 Alarma armada',
   desarmado: '🔓 Alarma desarmada',
@@ -131,11 +125,6 @@ function haceTexto(s) {
   return 'hace ' + Math.round(s / 86400) + ' días';
 }
 
-function nombreZona(n) {
-  const z = (datos.zonas || []).find((x) => Number(x.zona) === Number(n));
-  return z && z.nombre ? z.nombre : 'Zona ' + n;
-}
-
 function setChip(texto, clase) {
   const c = $('conexion');
   c.textContent = texto;
@@ -174,63 +163,11 @@ function render() {
   const sonando = Number(e.sirena) === 1;
   $('bannerSirena').hidden = !sonando;
   $('btnSilenciar').hidden = !habilitada;
-  if (sonando) {
-    const abiertas = [1, 2, 3, 4].filter((n) => Number(e['zona' + n]) === 1).map(nombreZona);
-    $('bannerZonas').textContent = abiertas.length
-      ? 'Zonas abiertas: ' + abiertas.join(', ')
-      : 'Para ver qué zona fue: desarma y pulsa P en el teclado de la central.';
-  }
   $('bannerCorte').hidden = habilitada;
   const corteAplicado = Number(e.corte_sirena) === 1;
   $('corteEstado').textContent = corteAplicado ? 'Corte aplicado por el ESP32.' : 'Esperando que el ESP32 aplique el corte…';
 
-  renderZonas(e);
   renderEventos();
-}
-
-function renderZonas(e) {
-  const cont = $('zonas');
-  cont.replaceChildren();
-  for (let n = 1; n <= 4; n++) {
-    const z = (datos.zonas || []).find((x) => Number(x.zona) === n) || { zona: n, nombre: 'Zona ' + n, sensores: '' };
-    const st = ESTADO_ZONA[Number(e['zona' + n])] || ESTADO_ZONA[0];
-
-    const card = document.createElement('article');
-    card.className = 'tarjeta zona ' + st.clase;
-
-    const cab = document.createElement('div');
-    cab.className = 'zona-cab';
-    const tit = document.createElement('h3');
-    tit.textContent = n + '. ' + (z.nombre || 'Zona ' + n);
-    const pill = document.createElement('span');
-    pill.className = 'pill ' + st.clase;
-    pill.textContent = st.texto;
-    cab.append(tit, pill);
-
-    const ul = document.createElement('ul');
-    ul.className = 'sensores';
-    const sensores = String(z.sensores || '').split(/\n/).map((s) => s.trim()).filter(Boolean);
-    if (sensores.length === 0) {
-      const li = document.createElement('li');
-      li.className = 'sub';
-      li.textContent = 'Sin sensores cargados';
-      ul.append(li);
-    } else {
-      sensores.forEach((s) => {
-        const li = document.createElement('li');
-        li.textContent = s;
-        ul.append(li);
-      });
-    }
-
-    const ed = document.createElement('button');
-    ed.className = 'enlace';
-    ed.textContent = 'Editar';
-    ed.addEventListener('click', () => abrirZona(z));
-
-    card.append(cab, ul, ed);
-    cont.append(card);
-  }
 }
 
 function renderEventos() {
@@ -251,8 +188,7 @@ function renderEventos() {
     const d = new Date(ev.fecha);
     f.textContent = isNaN(d) ? '' : d.toLocaleString('es', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const t = document.createElement('span');
-    const zonas = String(ev.zonas || '').split(/[\s,]+/).filter(Boolean).map(nombreZona).join(', ');
-    t.textContent = (TIPOS[ev.tipo] || ev.tipo) + (zonas ? ' — ' + zonas : '') + (ev.detalle ? ' · ' + ev.detalle : '');
+    t.textContent = (TIPOS[ev.tipo] || ev.tipo) + (ev.detalle ? ' · ' + ev.detalle : '');
     li.append(f, t);
     ul.append(li);
   });
@@ -273,8 +209,7 @@ function revisarDisparoNuevo() {
   const anterior = localStorage.getItem(LS.ultimoDisparo);
   localStorage.setItem(LS.ultimoDisparo, clave);
   if (anterior === null || anterior === clave) return;   // primera carga o ya visto
-  const zonas = String(ev.zonas || '').split(/[\s,]+/).filter(Boolean).map(nombreZona).join(', ');
-  notificar('🚨 Alarma disparada', zonas ? 'Zonas: ' + zonas : 'Abre la app para ver el detalle');
+  notificar('🚨 Alarma disparada', 'Abre la app para ver el detalle');
 }
 
 async function notificar(titulo, cuerpo) {
@@ -303,14 +238,6 @@ function abrirConfig() {
   $('dlgConfig').showModal();
 }
 
-function abrirZona(z) {
-  $('zonaTitulo').textContent = 'Zona ' + z.zona;
-  $('zonaNombre').value = z.nombre || '';
-  $('zonaSensores').value = z.sensores || '';
-  $('formZona').dataset.zona = z.zona;
-  $('dlgZona').showModal();
-}
-
 $('btnConfig').addEventListener('click', abrirConfig);
 $('btnConfig2').addEventListener('click', abrirConfig);
 
@@ -323,19 +250,10 @@ $('dlgConfig').addEventListener('close', () => {
   refrescar();
 });
 
-$('dlgZona').addEventListener('close', () => {
-  if ($('dlgZona').returnValue !== 'guardar') return;
-  accion('zona', {
-    zona: Number($('formZona').dataset.zona),
-    nombre: $('zonaNombre').value.trim(),
-    sensores: $('zonaSensores').value.trim(),
-  }, 'Zona guardada');
-});
-
 $('btnArmar').addEventListener('click', () => {
   const a = $('btnArmar').dataset.accion;
   if (!a) return;
-  if (!confirm(a === 'armar' ? '¿Armar la alarma (todas las zonas)?' : '¿Desarmar la alarma?')) return;
+  if (!confirm(a === 'armar' ? '¿Armar la alarma?' : '¿Desarmar la alarma?')) return;
   accion('armar', { valor: a }, 'Orden enviada: ' + a);
 });
 
