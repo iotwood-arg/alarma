@@ -39,6 +39,11 @@ const RESULTADOS = {
 let cfg = { url: localStorage.getItem(LS.url) || '', token: localStorage.getItem(LS.token) || '' };
 let datos = null;
 let ocupado = false;
+let sirenaPedida = null;   // valor elegido en el interruptor mientras se guarda
+// Las lecturas periódicas pueden llegar tarde, con datos de antes de una orden:
+// cada una lleva un número y se descartan las anteriores a pedidoMinimo.
+let ultimoPedido = 0;
+let pedidoMinimo = 0;
 let timer = null;
 
 const $ = (id) => document.getElementById(id);
@@ -71,26 +76,40 @@ async function api(accion, extra = {}) {
 async function refrescar() {
   if (!cfg.url || !cfg.token) { mostrarConfigPendiente(true); return; }
   mostrarConfigPendiente(false);
+  const n = ++ultimoPedido;
+  const viejo = () => ocupado || n < pedidoMinimo;
   try {
-    datos = await api('estado');
+    const nuevos = await api('estado');
+    if (viejo()) return;
+    pedidoMinimo = n;
+    datos = nuevos;
     render();
     revisarDisparoNuevo();
   } catch (e) {
-    setChip('Error: ' + e.message, 'mal');
+    if (!viejo()) setChip('Error: ' + e.message, 'mal');
   }
 }
 
 async function accion(nombre, extra, mensaje) {
-  if (ocupado) return;
+  if (ocupado) { toast('Espera a que termine la orden anterior'); return; }
   ocupado = true;
+  if (nombre === 'sirena') sirenaPedida = extra.valor === 1;
+  render();
+  let error = null;
   try {
     datos = await api(nombre, extra);
-    render();
-    if (mensaje) toast(mensaje);
   } catch (e) {
-    toast('No se pudo: ' + e.message);
-  } finally {
-    ocupado = false;
+    error = e;
+  }
+  ocupado = false;
+  sirenaPedida = null;
+  pedidoMinimo = ++ultimoPedido;   // invalida las lecturas que salieron antes
+  render();
+  if (error) {
+    toast('No se pudo: ' + error.message);
+    refrescar();                   // puede haberse aplicado igual: se relee el valor real
+  } else if (mensaje) {
+    toast(mensaje);
   }
 }
 
@@ -150,7 +169,8 @@ function render() {
 
   // Sirena
   const habilitada = Number(c.sirena_habilitada) !== 0;
-  $('chkSirena').checked = habilitada;
+  $('chkSirena').checked = sirenaPedida === null ? habilitada : sirenaPedida;
+  $('chkSirena').disabled = ocupado;
   const sonando = Number(e.sirena) === 1;
   $('bannerSirena').hidden = !sonando;
   $('btnSilenciar').hidden = !habilitada;
