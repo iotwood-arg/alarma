@@ -12,7 +12,7 @@
 | GPIO 33 | Zona 2 | LED de zona 2 | ver §3 |
 | GPIO 25 | Zona 3 | LED de zona 3 | ver §3 |
 | GPIO 26 | Zona 4 | LED de zona 4 | ver §3 |
-| GPIO 27 | Armado | Borne **LED** (+) / **COM** (–) | divisor 33k/10k (§4) |
+| GPIO 27 | Armado | Borne **LED** (+) / **COM** (–) | 10k + 100k a GND (§4) |
 | GPIO 14 | Sirena | Borne **+SIR** / **SIR–** | PC817 (§5) |
 | GPIO 34 | Batería (opcional) | +12 V | divisor 100k/27k |
 | GPIO 18 | Relé de sirena (contacto NA) | módulo de relé IN1 | §6 |
@@ -44,15 +44,20 @@ Según el manual (sección 5), cada LED de zona indica:
 
 Como los sensores inalámbricos llegan por RF a la central, estos LEDs son la única forma de ver el estado de **todas** las zonas.
 
-### 3.1 Medir primero
-Con la central encendida y el multímetro con la punta negra en el borne **–** de 12 V:
-1. Mide la tensión en las **dos patas** del LED de zona 1, con la zona cerrada y con la zona abierta (abre la puerta o pasa frente al PIR).
-2. Mide también en las dos puntas de la **resistencia** que está en serie con el LED.
-3. Elige el punto que **cambia más**: el que pasa de **~0 V a 3,5 V o más** entre LED apagado y encendido. Normalmente es la pata del LED o de la resistencia que va hacia el chip de la central, no la que va a +5 V ni a masa.
-4. Anota cómo cambia:
-   - Si ese punto queda en **~0 V con el LED ENCENDIDO**, pon `ZONAS_ACTIVO LOW`. Es el caso más común: la central prende el LED llevándolo a masa.
-   - Si queda **alto con el LED ENCENDIDO**, pon `ZONAS_ACTIVO HIGH`.
-5. Si con el LED encendido el multímetro marca valores que "bailan", o un osciloscopio muestra pulsos rápidos, el LED está **multiplexado**. El firmware ya lo tolera: muestrea cada 1 ms y cuenta una subventana de 100 ms como "encendida" si ve al menos un pulso.
+### 3.1 Valores medidos en esta central
+Medido en el pin de cada LED, respecto al borne **–**:
+
+| LED de zona | Tensión | Lo que lee el ESP32 |
+|---|---|---|
+| Apagado | 4,5 V | HIGH |
+| Encendido | 0 V | LOW (activo) |
+
+Ajuste en `config.h`: `ZONAS_ACTIVO LOW`.
+
+**Con la central armada los LEDs titilan, y siguen titilando igual cuando se dispara.** Por eso, a partir de los LEDs:
+- Con la central desarmada se ve qué zona está abierta.
+- Con la central armada **no** se ve qué zona se abrió ni cuál disparó. El disparo se detecta por la salida de sirena (§5).
+- Para saber qué zona fue, desarma y pulsa **P** en el teclado: se encienden los LEDs de las zonas violadas (manual, sección 4.2).
 
 ### 3.2 Conexión: resistencia de 47k + diodo BAT85
 El ESP32 comparte la masa con la central (se alimenta de ella), así que la señal se toma directamente, sin optoacoplador:
@@ -64,21 +69,23 @@ Punto del LED ──[47k]──┬──► GPIO zona (32, 33, 25, 26)
                      +3,3 V
 ```
 - La resistencia de 47k toma muy poca corriente: el LED del panel no cambia de brillo.
-- El BAT85 recorta la tensión a ~3,5 V, así que el circuito sirve aunque el punto tenga 5 V o 12 V.
+- El BAT85 recorta la tensión a ~3,5 V, así que los 4,5 V del LED no dañan el GPIO.
 - **Sin pull-up interno:** `ENTRADAS_PULLUP 0`. Con el pull-up, la lectura quedaría a medio camino y sería ambigua.
 - Suelda un cable fino al punto elegido, con un poco de termocontraíble. No hace falta cortar pistas.
 
 ## 4. Estado de armado: borne LED
 
-La central usa el borne **LED** para un LED externo que se enciende con el sistema armado (manual, sección 5). Entrega ~12 V respecto a COM/– cuando está armada:
+La central usa el borne **LED** para un LED externo que se enciende con el sistema armado (manual, sección 5). Medido en esta central: **3,3 V armada** y **0 V desarmada**.
 ```
-Borne LED ──[33k]──┬──► GPIO 27
+Borne LED ──[10k]──┬──► GPIO 27
                    ├── BAT85 a +3,3 V (protección)
-                 [10k]
+                [100k]
                    │
                   GND
 ```
-12 V se convierten en 2,8 V. Ajuste en `config.h`: `ARMADO_ACTIVO HIGH`. Si ya tienes un LED externo conectado, este divisor va en paralelo con él.
+- Al GPIO le llegan 3,0 V, que el ESP32 lee como HIGH (necesita unos 2,5 V). Ajuste: `ARMADO_ACTIVO HIGH`.
+- No uses un divisor 33k/10k: con 3,3 V dejaría 0,77 V y el ESP32 nunca vería la central armada.
+- El BAT85 y los 10k protegen el pin aunque el borne suba hasta 12 V, por ejemplo al quitar el LED externo.
 
 ## 5. Detección de sirena: borne +SIR-
 
@@ -91,6 +98,7 @@ SIR– ─────────┴──► PC817 pata 2
                    PC817 pata 4 ──► GPIO 14 (pull-up 10k a 3,3 V)
                    PC817 pata 3 ──► GND ESP32
 ```
+- Medido en esta central: **+SIR** sube a 13,9 V (tensión de batería) cuando se dispara. Por el LED del PC817 pasan unos 6 mA. Ajuste: `SIRENA_ACTIVO LOW`.
 - Toma la señal **directamente de los bornes de la central**, antes del relé de sirena, para detectar el disparo aunque la sirena esté cortada. El relé copia esta misma señal.
 - El firmware solo considera "sirena sonando" una señal continua de más de 3 s (`SIRENA_MIN_MS`). Así ignora los beeps de arme y desarme (índice 13 de la programación).
 
@@ -153,9 +161,9 @@ Si más adelante quieres eliminar el riesgo, cambia el relé 2 por un **módulo 
 Los módulos de 5 V con optoacoplador funcionan con la señal de 3,3 V del ESP32 si:
 - **VCC** del módulo va a 5 V.
 - **IN** va al GPIO.
-- La mayoría se activan con nivel **LOW**: deja `RELE_ACTIVO_ALTO 0`.
+- El módulo de esta instalación se activa con **0 V**: `RELE_ACTIVO_ALTO 0`.
 
-Si el módulo tiene puente JD-VCC, puedes alimentar las bobinas aparte con 5 V.
+**Prueba antes de conectar la central:** con el ESP32 encendido y sin disparo, los dos relés tienen que quedar sueltos. Si alguno queda activado, los 3,3 V del ESP32 no alcanzan para apagarlo. En ese caso, si el módulo tiene puente JD-VCC, quítalo y conecta **JD-VCC a 5 V** y **VCC a 3,3 V**.
 
 ## 9. Ajustes recomendados en la central
 
@@ -173,7 +181,7 @@ Si el módulo tiene puente JD-VCC, puedes alimentar las bobinas aparte con 5 V.
 - 1 × PC817 (detección de sirena)
 - 5 × BAT85 (zonas y armado)
 - 1 × 1N4148
-- Resistencias: 4 × 47k, 33k, 2 × 10k, 2k2 y, para la batería (opcional), 100k + 27k
+- Resistencias: 4 × 47k, 2 × 10k, 100k, 2k2 y, para la batería (opcional), otra de 100k + 27k
 - Capacitor de 100 nF (solo para la batería)
 - Step-down MP1584 o LM2596
 - Placa perforada, borneras y cable

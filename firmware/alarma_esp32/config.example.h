@@ -37,9 +37,9 @@
 
 // Nivel lógico que lee el GPIO cuando la señal está ACTIVA.
 // Valores para el circuito de hardware/kicad/alarma_esp32.kicad_sch:
-//  - Zonas: 47k + BAT85 desde el LED del panel. LOW si el punto tomado queda en
-//    ~0 V con el LED ENCENDIDO; HIGH si queda alto con el LED encendido (medir).
-//  - Armado: divisor 33k/10k desde el borne LED (12 V = armada) => HIGH.
+//  - Zonas: 47k + BAT85 desde el pin del LED (medido: 4,5 V apagado, 0 V encendido) => LOW.
+//  - Armado: 10k en serie + 100k a GND + BAT85 desde el borne LED
+//    (medido: 3,3 V armada, 0 V desarmada) => HIGH.
 //  - Sirena: PC817 (colector al GPIO con pull-up externo 10k) => LOW.
 #define ZONAS_ACTIVO   LOW
 #define ARMADO_ACTIVO  HIGH
@@ -78,7 +78,6 @@
 #define ESTABLE_MS             1200
 #define VENTANA_PARPADEO_MS    4500   // 4 cambios dentro de esta ventana = parpadeo
 #define SIRENA_MIN_MS          3000   // sirena encendida fija este tiempo = disparo
-#define VENTANA_DISPARO_MS     60000  // zonas abiertas en este lapso se informan en el disparo
 #define PULSO_AD_MS            1200   // tiempo entre la 1ª y 2ª posición del relé A/D
 #define VERIFICACION_MS        5000   // espera a que la central confirme arme/desarme
 #define INTERVALO_REPORTE_MS   10000  // reporte periódico (y lectura de comandos)

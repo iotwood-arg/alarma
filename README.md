@@ -108,7 +108,7 @@ Para probarla en la PC sin publicar: `npx serve pwa` y abre `http://localhost:30
 - [ ] Al armar con el control remoto, la app muestra **ARMADA**.
 - [ ] Armar y desarmar desde la app funciona, también después de haber usado el control remoto.
 - [ ] Al intentar armar desde la app con una puerta abierta, aparece **"La central no armó"** y llega el aviso.
-- [ ] Al disparar la alarma, llega el aviso de Telegram con la zona, y **Silenciar** la corta en menos de 10 s.
+- [ ] Al disparar la alarma, llega el aviso de Telegram (sin la zona, ver Limitaciones), y **Silenciar** la corta en menos de 10 s.
 - [ ] Con la sirena cortada desde la app, al disparar la alarma **no suena**, pero llega el aviso. Al volver a habilitarla, suena de inmediato si la central sigue disparada.
 - [ ] Al reiniciar el ESP32 sin WiFi, la sirena suena igual cuando la central dispara (arranca habilitada).
 - [ ] Unos 5 minutos después de desconectar el ESP32, llega el aviso "ESP32 sin conexión".
@@ -117,6 +117,7 @@ Para probarla en la PC sin publicar: `npx serve pwa` y abre `http://localhost:30
 
 - Hay una demora de unos 5 a 10 s, porque el ESP32 y la app consultan la planilla de forma periódica.
 - El estado es **por zona**, no por sensor individual. Si más adelante necesitas ver cada sensor por separado, se puede agregar un receptor de 433 MHz (RXB6) al ESP32.
+- **El aviso de disparo no dice qué zona fue.** Con la central armada los LEDs de zona titilan, y siguen titilando igual durante un disparo. Para saber qué zona fue, desarma y pulsa **P** en el teclado: se encienden los LEDs de las zonas violadas. Para que lo diga el aviso hace falta el receptor de 433 MHz (sensores inalámbricos) y leer el borne de zona del PIR cableado.
 - Las notificaciones de la PWA solo funcionan con la app abierta. Para recibir avisos siempre, usa Telegram o email.
 - El ESP32 no valida el certificado HTTPS de Google (`setInsecure`). Para este uso es aceptable, y se puede endurecer más adelante agregando la CA raíz.
 - La sirena está en el contacto **NA**: si el ESP32 falla, no suena. Un watchdog lo reinicia si se cuelga, y el aviso "ESP32 sin conexión" te alerta (ver [docs/conexionado.md §6](docs/conexionado.md)).

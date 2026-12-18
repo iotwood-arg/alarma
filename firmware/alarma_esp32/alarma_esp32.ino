@@ -197,7 +197,7 @@ void setAD(bool cerrado) {
 struct Evento {
   char tipo[16];
   uint8_t zonas;  // bit 0 = zona 1 ... bit 3 = zona 4
-  char detalle[48];
+  char detalle[80];
 };
 
 static const uint8_t MAX_EVENTOS = 12;
@@ -221,8 +221,6 @@ bool armadoRep = false;
 bool sirenaRep = false;
 bool sirenaSenal = false;
 uint32_t sirenaDesde = 0;
-uint32_t ultimaApertura[4] = {0, 0, 0, 0};
-bool huboApertura[4] = {false, false, false, false};
 bool inicializado = false;
 bool forzarReporte = true;
 
@@ -252,8 +250,6 @@ void detectarCambios(uint32_t ahora) {
     if (n == zonasRep[i]) continue;
     if (n == ENCENDIDO) {
       encolar("zona_abierta", 1 << i);
-      ultimaApertura[i] = ahora;
-      huboApertura[i] = true;
     } else if (zonasRep[i] == ENCENDIDO) {
       encolar("zona_cerrada", 1 << i);
     }
@@ -277,10 +273,12 @@ void detectarCambios(uint32_t ahora) {
   if (sonando != sirenaRep) {
     sirenaRep = sonando;
     if (sonando) {
-      uint8_t m = zonasAbiertasMask();
-      for (int i = 0; i < 4; i++)
-        if (huboApertura[i] && ahora - ultimaApertura[i] <= VENTANA_DISPARO_MS) m |= (1 << i);
-      encolar("disparo", m, sirenaHabilitada ? "" : "sirena cortada desde la app");
+      // Medido en la central: durante el disparo los LEDs de zona siguen titilando
+      // igual que armada, así que no se sabe qué zona fue. No se informa ninguna
+      // para no culpar, por ejemplo, a la puerta que se abrió antes de armar.
+      encolar("disparo", 0, sirenaHabilitada
+                                ? "Para ver la zona: desarma y pulsa P en el teclado"
+                                : "Sirena cortada. Para ver la zona: desarma y pulsa P en el teclado");
     } else {
       encolar("fin_disparo");
     }

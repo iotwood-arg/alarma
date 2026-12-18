@@ -156,7 +156,9 @@ function render() {
   $('btnSilenciar').hidden = !habilitada;
   if (sonando) {
     const abiertas = [1, 2, 3, 4].filter((n) => Number(e['zona' + n]) === 1).map(nombreZona);
-    $('bannerZonas').textContent = abiertas.length ? 'Zonas abiertas: ' + abiertas.join(', ') : '';
+    $('bannerZonas').textContent = abiertas.length
+      ? 'Zonas abiertas: ' + abiertas.join(', ')
+      : 'Para ver qué zona fue: desarma y pulsa P en el teclado de la central.';
   }
   $('bannerCorte').hidden = habilitada;
   const corteAplicado = Number(e.corte_sirena) === 1;
