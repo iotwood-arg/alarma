@@ -49,6 +49,11 @@
 // en los módulos de 1/2 canales con optoacoplador).
 #define RELE_ACTIVO_ALTO 0
 
+// Relé de sirena: 0 = cerrado mientras la sirena esté habilitada desde la app
+// (la central decide cuándo suena; funciona aunque falle la detección de +SIR,
+// consume ~70 mA de bobina). 1 = se cierra solo mientras se detecta +SIR activo.
+#define RELE_SIRENA_COPIA 0
+
 // Relé A/D: 0 = relé común (módulo de 2 relés). Con relé común, si el ESP32 se
 // reinicia mientras la alarma fue armada desde la app, el relé se suelta y la
 // central se DESARMA (ver docs/conexionado.md §7). 1 = relé biestable.
@@ -66,11 +71,13 @@
 
 // ---------- Tiempos (ms) ----------
 #define SUBVENTANA_MS          100    // agrupa 100 muestras de 1 ms
-// Una señal se toma como fija tras ESTABLE_MS sin cambios. Así se ignoran los
-// beeps de arme/desarme por la sirena (se ven como parpadeo, no como disparo).
+// Una señal se toma como fija tras ESTABLE_MS sin cambios (se usa para el armado).
 #define ESTABLE_MS             1200
 #define VENTANA_PARPADEO_MS    4500   // 4 cambios dentro de esta ventana = parpadeo
-#define SIRENA_MIN_MS          3000   // sirena encendida fija este tiempo = disparo
+// Sirena: "disparo" si +SIR estuvo activa al menos este % de los últimos 4 s
+// (sirve con señal fija o pulsante; los bips de arme/desarme no llegan).
+#define SIRENA_PCT_ENCIENDE    35
+#define SIRENA_PCT_APAGA       15     // por debajo de este %, fin del disparo
 #define PULSO_AD_MS            1200   // tiempo entre la 1ª y 2ª posición del relé A/D
 #define VERIFICACION_MS        5000   // espera a que la central confirme arme/desarme
 #define INTERVALO_REPORTE_MS   10000  // reporte periódico (y lectura de comandos)

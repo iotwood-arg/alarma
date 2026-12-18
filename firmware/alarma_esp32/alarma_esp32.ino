@@ -57,6 +57,15 @@
 #ifndef PORTAL_SIN_WIFI_MS
 #define PORTAL_SIN_WIFI_MS 300000   // abre el portal tras 5 min sin poder conectarse
 #endif
+#ifndef SIRENA_PCT_ENCIENDE
+#define SIRENA_PCT_ENCIENDE 35      // % de actividad de +SIR en 4 s para dar "disparo"
+#endif
+#ifndef SIRENA_PCT_APAGA
+#define SIRENA_PCT_APAGA 15         // por debajo de este %, fin del disparo
+#endif
+#ifndef RELE_SIRENA_COPIA
+#define RELE_SIRENA_COPIA 0         // 0 = relé cerrado mientras la sirena esté habilitada
+#endif
 #ifndef DIAGNOSTICO_ENTRADAS
 #define DIAGNOSTICO_ENTRADAS 0      // 1 = muestra la señal cruda de las entradas cada 5 s
 #endif
@@ -85,9 +94,12 @@ struct Ajustes {
 //    - sin bordes durante ESTABLE_MS           -> APAGADO o ENCENDIDO
 //    - 4 bordes dentro de VENTANA_PARPADEO_MS  -> PARPADEO
 //    - otro caso                               -> se mantiene el estado anterior
-//  Así los beeps de arme/desarme por la sirena (PARPADEO) no cuentan como disparo.
+//  Además se lleva la ACTIVIDAD: ms activos en los últimos N_ACTIVIDAD × 100 ms
+//  (4 s). La sirena se decide por actividad (ver detectarCambios): así sirve
+//  con +SIR fijo o pulsante, y los bips de arme/desarme no cuentan como disparo.
 // ---------------------------------------------------------------------------
 enum Nivel : uint8_t { APAGADO = 0, ENCENDIDO = 1, PARPADEO = 2 };
+static const uint8_t N_ACTIVIDAD = 40;  // subventanas de la ventana de actividad (4 s)
 
 struct Canal {
   uint8_t pin;
@@ -103,7 +115,16 @@ struct Canal {
   uint8_t cuentaSub;
   char crudo[30];         // anillo con las últimas 30 subventanas (3 s)
   uint8_t iCrudo;
+  // Actividad: ms activos por subventana en la ventana de N_ACTIVIDAD subventanas
+  uint8_t cuentas[N_ACTIVIDAD];
+  uint8_t iCuenta;
+  volatile uint16_t actividad;  // suma de cuentas[] (0 .. N_ACTIVIDAD × SUBVENTANA_MS)
 };
+
+// Porcentaje del tiempo que la señal estuvo activa en los últimos 4 s
+uint8_t actividadPct(const Canal &c) {
+  return (uint32_t)c.actividad * 100 / ((uint32_t)N_ACTIVIDAD * SUBVENTANA_MS);
+}
 
 enum { C_ARMADO = 0, C_SIRENA, N_CANALES };
 
@@ -120,6 +141,9 @@ static void procesarSubventana(Canal &c, uint32_t ahora) {
   c.cuentaSub = 0;
   c.crudo[c.iCrudo] = n == 0 ? '.' : n >= SUBVENTANA_MS ? '#' : n * 2 < SUBVENTANA_MS ? '-' : '+';
   c.iCrudo = (c.iCrudo + 1) % sizeof(c.crudo);
+  c.actividad = c.actividad - c.cuentas[c.iCuenta] + n;
+  c.cuentas[c.iCuenta] = n;
+  c.iCuenta = (c.iCuenta + 1) % N_ACTIVIDAD;
   if (v != c.valor) {
     c.valor = v;
     c.bordes[c.iBorde] = ahora;
@@ -147,10 +171,11 @@ static void salidaEnReposo(uint8_t pin) {
   digitalWrite(pin, RELE_OFF);
 }
 
-// Sirena en el contacto NA del relé 1, alimentada desde +SIR de la central:
-// el relé copia la salida de sirena de la central (cada 100 ms) mientras la
-// sirena esté habilitada desde la app. Al arrancar queda HABILITADA, para que
-// la alarma suene aunque todavía no haya WiFi.
+// Sirena en el contacto NA del relé 1, alimentada desde +SIR de la central.
+// RELE_SIRENA_COPIA 0: el relé queda cerrado mientras la sirena esté habilitada
+//   desde la app (la central decide cuándo suena; no depende de la detección).
+// RELE_SIRENA_COPIA 1: el relé solo se cierra mientras se detecta +SIR activo.
+// Al arrancar queda HABILITADA, para que la alarma suene aunque no haya WiFi.
 volatile bool sirenaHabilitada = true;
 volatile bool releSirenaOn = false;
 
@@ -180,7 +205,11 @@ void tareaMuestreo(void *) {
       uint32_t t = millis();
       for (auto &c : canales) procesarSubventana(c, t);
 
-      bool activar = sirenaHabilitada && canales[C_SIRENA].valor;
+#if RELE_SIRENA_COPIA
+      bool activar = sirenaHabilitada && canales[C_SIRENA].valor;  // copia +SIR
+#else
+      bool activar = sirenaHabilitada;  // cerrado mientras esté habilitada
+#endif
       if (activar != releSirenaOn) {
         releSirenaOn = activar;
         digitalWrite(PIN_RELE_SIRENA, activar ? RELE_ON : RELE_OFF);
@@ -229,8 +258,6 @@ void encolar(const char *tipo, const char *detalle = "") {
 
 bool armadoRep = false;
 bool sirenaRep = false;
-bool sirenaSenal = false;
-uint32_t sirenaDesde = 0;
 bool inicializado = false;
 bool forzarReporte = true;
 
@@ -254,11 +281,12 @@ void detectarCambios(uint32_t ahora) {
     forzarReporte = true;
   }
 
-  // Sirena: nivel fijo durante SIRENA_MIN_MS (los beeps de arme/desarme dan PARPADEO y se ignoran)
-  bool senal = canales[C_SIRENA].estable == ENCENDIDO;
-  if (senal && !sirenaSenal) sirenaDesde = ahora;
-  sirenaSenal = senal;
-  bool sonando = senal && (ahora - sirenaDesde >= SIRENA_MIN_MS);
+  // Sirena: activa al menos SIRENA_PCT_ENCIENDE % de los últimos 4 s = disparo
+  // (con +SIR fijo tarda ~1,4 s). Se da por terminada por debajo de
+  // SIRENA_PCT_APAGA % (histéresis: una sirena pulsante no corta y vuelve).
+  // Los bips de arme/desarme (décimas de segundo) quedan muy por debajo.
+  uint8_t pct = actividadPct(canales[C_SIRENA]);
+  bool sonando = sirenaRep ? pct >= SIRENA_PCT_APAGA : pct >= SIRENA_PCT_ENCIENDE;
   if (sonando != sirenaRep) {
     sirenaRep = sonando;
     if (sonando) {
@@ -620,8 +648,8 @@ void loop() {
   if (ahora - ultimoLog >= 5000) {
     ultimoLog = ahora;
     static const char *nombres[] = {"apagado", "ENCENDIDO", "parpadeo"};
-    Serial.printf("[ESTADO] borne LED:%s +SIR:%s | armado:%d sirena:%d corte:%d | eventos en cola:%d\n",
-                  nombres[canales[C_ARMADO].estable], nombres[canales[C_SIRENA].estable],
+    Serial.printf("[ESTADO] borne LED:%s +SIR:%u%% activa (4 s) | armado:%d sirena:%d corte:%d | eventos en cola:%d\n",
+                  nombres[canales[C_ARMADO].estable], actividadPct(canales[C_SIRENA]),
                   armadoRep, sirenaRep, !sirenaHabilitada, nCola);
 #if DIAGNOSTICO_ENTRADAS
     imprimirCrudo();

@@ -14,6 +14,9 @@
 
 * { box-sizing: border-box; }
 
+/* El atributo hidden siempre oculta, aunque la clase defina display (p. ej. .banner) */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

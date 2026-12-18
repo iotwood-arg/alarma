@@ -73,7 +73,7 @@ SIR– ─────────┴──► PC817 pata 2
 - Medido en esta central: **+SIR** sube a 13,9 V (tensión de batería) cuando se dispara. Por el LED del PC817 pasan unos 6 mA.
 - Medido en el GPIO 14 de esta instalación: **1 (HIGH) cuando suena y 0 en reposo**. Ajuste: `SIRENA_ACTIVO HIGH`. (Con el PC817 armado exactamente como el dibujo, colector al GPIO con pull-up, la lógica sería la inversa: `LOW`. Mide siempre el pin y ajusta según lo medido.)
 - Toma la señal **directamente de los bornes de la central**, antes del relé de sirena, para detectar el disparo aunque la sirena esté cortada. El relé copia esta misma señal.
-- El firmware solo considera "sirena sonando" una señal continua de más de 3 s (`SIRENA_MIN_MS`). Así ignora los beeps de arme y desarme (índice 13 de la programación).
+- El firmware considera "sirena sonando" cuando +SIR estuvo activa al menos el 35 % de los últimos 4 s (`SIRENA_PCT_ENCIENDE`). Sirve con la señal fija o pulsante, y así ignora los bips de arme y desarme (índice 13 de la programación).
 
 ## 6. Relé 1: sirena en el contacto normal abierto (NA)
 
@@ -81,12 +81,13 @@ SIR– ─────────┴──► PC817 pata 2
 Central +SIR ──► Relé1 COM   Relé1 NA ──► Sirena +
 Central SIR– ─────────────────────────► Sirena –
 ```
-- La sirena está **siempre desconectada** y solo suena cuando el ESP32 activa el relé.
-- La central sigue decidiendo **cuándo** suena y **cuánto tiempo** (índice 22). El ESP32 copia la salida +SIR al relé cada 100 ms, mientras la sirena esté habilitada en la app.
-- Esto lo hace una tarea propia del ESP32, que no espera a la red: la sirena responde en unos 0,1 s aunque el WiFi esté lento o caído.
+- Con la sirena **habilitada** en la app, el relé queda **cerrado** y la central maneja la sirena como siempre: decide **cuándo** suena y **cuánto tiempo** (índice 22). Con la sirena **cortada**, el relé se abre y la sirena no suena.
+- Así la sirena funciona aunque falle la detección de +SIR (§5). La bobina del relé consume unos 70 mA mientras está cerrado.
+- Opción `RELE_SIRENA_COPIA 1` en `config.h`: el relé solo se cierra mientras el ESP32 detecta +SIR activo (ahorra la corriente de la bobina, pero depende de la detección, que debe tomarse **antes** del relé).
+- El relé lo maneja una tarea propia del ESP32, que no espera a la red: responde en unos 0,1 s aunque el WiFi esté lento o caído.
 - Los beeps de arme y desarme por la sirena (índice 13) también pasan.
 - Al encenderse, el ESP32 arranca con la sirena **habilitada**, aunque todavía no tenga WiFi.
-- El PC817 de detección (§5) va conectado a los **bornes de la central**, antes del relé. Así detecta el disparo aunque la sirena esté cortada.
+- El PC817 de detección (§5) va conectado a los **bornes de la central**, antes del relé. Así detecta el disparo (y llega el aviso) aunque la sirena esté cortada.
 - Los contactos del relé deben soportar la corriente de la sirena. Las de 12 V consumen de 0,5 a 1,5 A; los relés de 10 A de los módulos para Arduino sobran.
 
 ### ⚠️ Ya no es a prueba de fallas
