@@ -266,6 +266,12 @@ $('chkSirena').addEventListener('change', (ev) => {
   accion('sirena', { valor: habilitar ? 1 : 0 }, habilitar ? 'Sirena habilitada' : 'Sirena cortada');
 });
 
+$('btnBorrarEventos').addEventListener('click', () => {
+  if (!datos || !(datos.eventos || []).length) { toast('No hay eventos para borrar'); return; }
+  if (!confirm('¿Borrar todos los eventos? No se pueden recuperar.')) return;
+  accion('borrar_eventos', {}, 'Eventos borrados');
+});
+
 $('btnSilenciar').addEventListener('click', () => {
   accion('sirena', { valor: 0 }, 'Sirena cortada. Vuelve a habilitarla cuando quieras.');
 });
@@ -286,7 +292,12 @@ function avEstado(msg, error) {
   e.style.color = error ? 'var(--mal)' : '';
 }
 
+// Casillas de "Qué avisos enviar" ↔ categorías del Apps Script
+const CASILLAS_TIPOS = { disparo: 'avTipoDisparo', arme: 'avTipoArme', fallas: 'avTipoFallas', conexion: 'avTipoConexion' };
+
 function mostrarAvisos(a) {
+  const tipos = a.tipos || {};
+  Object.entries(CASILLAS_TIPOS).forEach(([c, id]) => { $(id).checked = tipos[c] !== false; });
   $('avTgToken').value = '';
   $('avTgGuardado').textContent = a.telegram_token ? 'Token guardado: ' + a.telegram_token + ' (deja el campo vacío para no cambiarlo)' : 'Sin token guardado';
   $('avTgChat').value = a.telegram_chat || '';
@@ -312,6 +323,7 @@ async function guardarAvisos() {
     tg_token: $('avTgToken').value.trim(),
     tg_chat: $('avTgChat').value.trim(),
     email: $('avEmail').value.trim(),
+    tipos: Object.fromEntries(Object.entries(CASILLAS_TIPOS).map(([c, id]) => [c, $(id).checked])),
   };
   if (avisosChatNombre !== null) datosAv.tg_chat_nombre = avisosChatNombre;
   const r = await api('avisos_guardar', datosAv);

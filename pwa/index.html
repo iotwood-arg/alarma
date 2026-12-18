@@ -57,7 +57,10 @@
       </dl>
     </section>
 
-    <h2>Eventos</h2>
+    <div class="titulo-seccion">
+      <h2>Eventos</h2>
+      <button id="btnBorrarEventos" class="enlace peligro-txt">Borrar eventos</button>
+    </div>
     <section class="tarjeta">
       <ul id="eventos" class="eventos"></ul>
     </section>
@@ -89,7 +92,15 @@
   <dialog id="dlgAvisos">
     <form method="dialog" id="formAvisos">
       <h3>Avisos</h3>
-      <p class="sub">Se envían cuando se dispara la alarma, cuando no puede armar y cuando el ESP32 pierde la conexión.</p>
+      <p class="sub">Elige qué avisos quieres recibir y por dónde (Telegram y/o email).</p>
+
+      <fieldset>
+        <legend>Qué avisos enviar</legend>
+        <label class="opcion"><input type="checkbox" id="avTipoDisparo"> 🚨 Disparo de la alarma</label>
+        <label class="opcion"><input type="checkbox" id="avTipoArme"> 🔒 Arme y desarme (desde la central o la app)</label>
+        <label class="opcion"><input type="checkbox" id="avTipoFallas"> ⚠️ Falla al armar o desarmar desde la app</label>
+        <label class="opcion"><input type="checkbox" id="avTipoConexion"> 📶 ESP32 sin conexión / reconectado</label>
+      </fieldset>
 
       <fieldset>
         <legend>Telegram</legend>

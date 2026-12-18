@@ -4,7 +4,7 @@ Un ESP32 supervisa la central de alarma **sin reemplazarla**:
 - Lee si la central está armada y si la sirena suena. (Las zonas no se leen: ver Limitaciones.)
 - Reporta todo a una planilla de Google.
 - Recibe órdenes desde una app web instalable (PWA): **cortar o habilitar la sirena** y **armar o desarmar**.
-- Avisa por **Telegram** o **email** cuando se dispara la alarma, cuando no puede armar y cuando el ESP32 pierde la conexión.
+- Avisa por **Telegram** o **email** cuando se dispara la alarma, cuando se arma o desarma (desde la central o la app), cuando no puede armar y cuando el ESP32 pierde la conexión. Desde la app se elige qué avisos llegan.
 
 ```
 ESP32 ──HTTPS──► Apps Script (Web App) ◄──HTTPS── PWA (GitHub Pages)
@@ -87,7 +87,10 @@ En los campos de clave y token, si los dejas vacíos se mantiene lo que ya estab
 2. Abre tu bot nuevo y envíale cualquier mensaje, por ejemplo "hola".
 3. En la app, toca **⚙ → 🔔 Avisos…**, o el enlace del final de la página. Pega el token y toca **Detectar chat**: la app encuentra sola tu chat.
 4. Si quieres, agrega también un **email**.
-5. Toca **Guardar y probar**. Te debe llegar un mensaje de prueba, y la app muestra si cada canal funcionó.
+5. En **Qué avisos enviar**, marca los que quieras recibir: disparo, arme y desarme, fallas al armar o desarmar desde la app, y ESP32 sin conexión. Vienen todos marcados.
+6. Toca **Guardar y probar**. Te debe llegar un mensaje de prueba, y la app muestra si cada canal funcionó.
+
+El aviso de arme y desarme dice si fue **desde la app** o **desde la central**. El ESP32 no puede distinguir el teclado del control remoto: los dos se informan como "desde la central".
 
 El token del bot se guarda en el Apps Script, no en el celular, y la app nunca lo vuelve a mostrar completo. Los avisos llegan aunque la app esté cerrada.
 
@@ -97,7 +100,8 @@ Para probarla en la PC sin publicar: `npx serve pwa` y abre `http://localhost:30
 - Si la alarma está **armada o desarmada**, con el botón **Armar/Desarmar** (pide confirmación).
 - El interruptor **Sirena habilitada**: si lo apagas, el ESP32 corta la sirena hasta que lo vuelvas a encender.
 - Un **cartel rojo** cuando la sirena está sonando, con un botón para silenciarla.
-- Los últimos 30 eventos, cuándo reportó el ESP32 por última vez, la señal WiFi y la batería.
+- Los últimos 30 eventos, con un botón **Borrar eventos** (pide confirmación y vacía la pestaña *Eventos*).
+- Cuándo reportó el ESP32 por última vez, la señal WiFi y la batería.
 
 ---
 

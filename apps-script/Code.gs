@@ -16,7 +16,9 @@
  *  - reporte  (ESP32) : datos=<JSON> con el estado; responde los comandos.
  *  - sirena   (PWA)   : valor=1 habilita / 0 corta la sirena.
  *  - armar    (PWA)   : valor="armar" | "desarmar".
- *  - avisos, avisos_guardar, detectar_chat, probar_aviso (PWA): configuración de avisos.
+ *  - borrar_eventos (PWA): vacía la pestaña Eventos.
+ *  - avisos, avisos_guardar, detectar_chat, probar_aviso (PWA): configuración de avisos
+ *    (canales Telegram / email y qué tipos de aviso se envían).
  */
 
 const HOJA = { ESTADO: 'Estado', COMANDOS: 'Comandos', EVENTOS: 'Eventos' };
@@ -24,7 +26,16 @@ const MAX_EVENTOS = 500;
 const EVENTOS_A_DEVOLVER = 30;
 const SOLICITUD_VENCE_MS = 2 * 60 * 1000;   // una orden de arme vence a los 2 minutos
 const OFFLINE_MS = 5 * 60 * 1000;           // sin reportes por 5 min = ESP32 desconectado
-const TIPOS_CON_AVISO = ['disparo', 'falla_armar', 'falla_desarmar'];
+// Tipos de aviso que se pueden elegir desde la app (⚙ → Avisos).
+// Cada categoría agrupa tipos de evento; "conexion" son los avisos de ESP32
+// sin conexión / reconectado. Se guarda en la propiedad AVISOS_TIPOS.
+const CATEGORIAS_AVISO = {
+  disparo: ['disparo'],
+  arme: ['armado', 'desarmado'],
+  fallas: ['falla_armar', 'falla_desarmar'],
+  conexion: [],
+};
+const AVISOS_POR_DEFECTO = { disparo: true, arme: true, fallas: true, conexion: true };
 
 // ============================================================================
 //  Instalación
@@ -91,6 +102,7 @@ function manejar_(p) {
       case 'reporte': return json_(conBloqueo_(() => reporte_(p)));
       case 'sirena': return json_(conBloqueo_(() => cmdSirena_(p)));
       case 'armar': return json_(conBloqueo_(() => cmdArmar_(p)));
+      case 'borrar_eventos': return json_(conBloqueo_(() => borrarEventos_()));
       case 'avisos': return json_(leerAvisos_());
       case 'avisos_guardar': return json_(conBloqueo_(() => guardarAvisos_(p)));
       case 'detectar_chat': return json_(detectarChat_(p));
@@ -124,17 +136,25 @@ function reporte_(p) {
   if (props.getProperty('OFFLINE_AVISADO')) {
     props.deleteProperty('OFFLINE_AVISADO');
     registrarEvento_('conexion', 'ESP32 reconectado', ahora);
-    avisar_('✅ El ESP32 de la alarma volvió a conectarse.');
+    if (avisoActivo_('conexion')) avisar_('✅ El ESP32 de la alarma volvió a conectarse.');
   }
 
+  let cmd = leerKV_(HOJA.COMANDOS);
   (d.ev || []).forEach(ev => {
+    // Origen del arme/desarme: lo decide el Apps Script con las órdenes de la app.
+    if ((ev.t === 'armado' || ev.t === 'desarmado') && !ev.d) {
+      ev.d = origenEsApp_(ev.t, cmd, props) ? 'desde la app' : 'desde la central (teclado o control)';
+    }
     registrarEvento_(ev.t, ev.d || '', ahora);
-    if (TIPOS_CON_AVISO.indexOf(ev.t) >= 0) avisar_(textoAviso_(ev));
+    if (avisoActivo_(categoriaAviso_(ev.t))) avisar_(textoAviso_(ev));
   });
 
-  let cmd = leerKV_(HOJA.COMANDOS);
   if (d.ack && String(d.ack) === String(cmd.solicitud_id)) {
     registrarEvento_('comando', (cmd.armar_solicitud || '?') + ' → ' + (d.res || ''), ahora);
+    if (d.res === 'armado_ok' || d.res === 'desarmado_ok') {
+      // Por si el evento de arme/desarme llega en un reporte posterior a la confirmación
+      props.setProperty('ULTIMO_OK_APP', JSON.stringify({ res: d.res, t: Date.now(), id: String(cmd.solicitud_id) }));
+    }
     escribirKV_(HOJA.COMANDOS, { armar_solicitud: '', ultimo_resultado: d.res || '' });
     cmd = leerKV_(HOJA.COMANDOS);
   } else if (cmd.armar_solicitud && Date.now() - Number(cmd.solicitud_id) > SOLICITUD_VENCE_MS) {
@@ -172,6 +192,36 @@ function cmdArmar_(p) {
   return Object.assign({ ok: true }, leerTodo_());
 }
 
+// ¿El arme/desarme (tipo 'armado' | 'desarmado') lo pidió la app?
+// Sí, si hay una orden de la app pendiente del mismo tipo, o si el ESP32 la
+// confirmó (armado_ok / desarmado_ok) hace menos de ORIGEN_APP_MS. Cada orden
+// se usa una sola vez (ORIGEN_APP_USADO), para no atribuirle a la app un arme
+// posterior hecho desde el teclado o el control.
+const ORIGEN_APP_MS = 60 * 1000;
+
+function origenEsApp_(tipo, cmd, props) {
+  const pedido = tipo === 'armado' ? 'armar' : 'desarmar';
+  const okEsperado = tipo === 'armado' ? 'armado_ok' : 'desarmado_ok';
+  let id = '';
+  if (cmd.armar_solicitud === pedido) {
+    id = String(cmd.solicitud_id || '');
+  } else {
+    let u = {};
+    try { u = JSON.parse(props.getProperty('ULTIMO_OK_APP') || '{}'); } catch (err) { /* dañado: se ignora */ }
+    if (u.res === okEsperado && Date.now() - Number(u.t) < ORIGEN_APP_MS) id = String(u.id || '');
+  }
+  if (!id || props.getProperty('ORIGEN_APP_USADO') === id) return false;
+  props.setProperty('ORIGEN_APP_USADO', id);
+  return true;
+}
+
+function borrarEventos_() {
+  const h = hoja_(HOJA.EVENTOS);
+  const n = h.getLastRow();
+  if (n >= 2) h.deleteRows(2, n - 1);
+  return Object.assign({ ok: true }, leerTodo_());
+}
+
 // ============================================================================
 //  Disparador: ESP32 sin conexión
 // ============================================================================
@@ -182,7 +232,7 @@ function revisarConexion() {
   if (ultimo && Date.now() - ultimo > OFFLINE_MS && !props.getProperty('OFFLINE_AVISADO')) {
     props.setProperty('OFFLINE_AVISADO', '1');
     registrarEvento_('conexion', 'ESP32 sin conexión', new Date());
-    avisar_('⚠️ El ESP32 de la alarma no reporta desde ' +
+    if (avisoActivo_('conexion')) avisar_('⚠️ El ESP32 de la alarma no reporta desde ' +
       Utilities.formatDate(new Date(ultimo), Session.getScriptTimeZone(), 'dd/MM HH:mm') +
       '. Puede haber un corte de WiFi o de energía.');
   }
@@ -191,11 +241,33 @@ function revisarConexion() {
 // ============================================================================
 //  Avisos (Telegram y/o email)
 // ============================================================================
+// Categoría de aviso de un tipo de evento ('' si ese evento no avisa nunca).
+function categoriaAviso_(tipo) {
+  return Object.keys(CATEGORIAS_AVISO).find(c => CATEGORIAS_AVISO[c].indexOf(tipo) >= 0) || '';
+}
+
+// Qué categorías de aviso están activas (lo guardado, completado con los valores por defecto).
+function tiposAviso_() {
+  let guardados = {};
+  try { guardados = JSON.parse(PropertiesService.getScriptProperties().getProperty('AVISOS_TIPOS') || '{}'); } catch (err) { /* valor dañado: por defecto */ }
+  const r = {};
+  Object.keys(AVISOS_POR_DEFECTO).forEach(c => { r[c] = c in guardados ? !!guardados[c] : AVISOS_POR_DEFECTO[c]; });
+  return r;
+}
+
+function avisoActivo_(categoria) {
+  return !!categoria && tiposAviso_()[categoria] === true;
+}
+
 function textoAviso_(ev) {
   const det = ev.d ? '\n' + ev.d : '';
   switch (ev.t) {
     case 'disparo':
       return '🚨 ALARMA DISPARADA' + det;
+    case 'armado':
+      return '🔒 Alarma ARMADA' + det;
+    case 'desarmado':
+      return '🔓 Alarma DESARMADA' + det;
     case 'falla_armar':
       return '⚠️ No se pudo armar la alarma.' + det;
     case 'falla_desarmar':
@@ -259,10 +331,12 @@ function leerAvisos_() {
     telegram_chat: props.getProperty('TELEGRAM_CHAT_ID') || '',
     telegram_chat_nombre: props.getProperty('TELEGRAM_CHAT_NOMBRE') || '',
     email: props.getProperty('EMAIL_AVISOS') || '',
+    tipos: tiposAviso_(),
   };
 }
 
 // tg_token: vacío = no cambiar. borrar_telegram: true = quita token y chat.
+// tipos: { disparo, arme, fallas, conexion } con true/false (opcional).
 function guardarAvisos_(p) {
   const props = PropertiesService.getScriptProperties();
   if (p.borrar_telegram) {
@@ -284,6 +358,11 @@ function guardarAvisos_(p) {
     const email = String(p.email || '').trim();
     if (email && !RE_EMAIL.test(email)) return { ok: false, error: 'El email no es válido' };
     if (email) props.setProperty('EMAIL_AVISOS', email); else props.deleteProperty('EMAIL_AVISOS');
+  }
+  if (p.tipos && typeof p.tipos === 'object') {
+    const tipos = tiposAviso_();
+    Object.keys(AVISOS_POR_DEFECTO).forEach(c => { if (c in p.tipos) tipos[c] = !!p.tipos[c]; });
+    props.setProperty('AVISOS_TIPOS', JSON.stringify(tipos));
   }
   registrarEvento_('app', 'Configuración de avisos actualizada', new Date());
   return leerAvisos_();
